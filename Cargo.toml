@@ -1,0 +1,20 @@
+[package]
+name = "kionov-ansicht3d"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+description = "Gemeinsame rechtshändige KIONOV-Modellansicht für egui mit CPU und optional WGPU"
+
+[features]
+default = []
+gpu = ["dep:bytemuck", "dep:eframe"]
+
+[dependencies]
+egui = { version = "=0.31.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+bytemuck = { version = "1.25", features = ["derive"], optional = true }
+eframe = { version = "=0.31.1", default-features = false, features = ["wgpu", "x11", "wayland"], optional = true }
+
+[dev-dependencies]
+serde_json = {version = "1", features = ["float_roundtrip"]}
