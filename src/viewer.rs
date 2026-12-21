@@ -4,6 +4,21 @@ use super::*;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Ui, Vec2};
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sprache {
+    #[default]
+    De,
+    It,
+}
+impl Sprache {
+    pub fn t(self, de: &'static str, it: &'static str) -> &'static str {
+        match self {
+            Self::De => de,
+            Self::It => it,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Treffer {
     pub kennung: Kennung,
@@ -68,6 +83,7 @@ pub struct Viewer {
     generation: u64,
     staende: BTreeMap<String, Stand>,
     bild: Option<Bild>,
+    bildflaeche: Option<Rect>,
     index: Option<treffer::Index>,
     zuletzt: (Schnitt, bool, bool),
     strecke: Vec<Punkt>,
@@ -85,6 +101,18 @@ impl Viewer {
             glas: self.glas.clone(),
             size,
         }
+    }
+    /// Bildschirmbezug für Fachbeschriftungen und Rücksprünge. Nur das
+    /// Bild derselben Geometrie, Kamera, Schnittebene und Fenstergröße gilt.
+    pub fn bildstand(&self, m: &Modell) -> Option<(&Bild, Rect)> {
+        let b = self.bild.as_ref()?;
+        let r = self.bildflaeche?;
+        (self.generation == m.generation
+            && b.blick == self.blick
+            && b.glas == self.glas
+            && self.zuletzt.0 == self.schnitt
+            && b.size == [r.width().round() as usize, r.height().round() as usize])
+        .then_some((b, r))
     }
     pub fn einpassen(&mut self) {
         self.blick.einpassen()
@@ -105,6 +133,7 @@ impl Viewer {
             return;
         }
         self.bild = None;
+        self.bildflaeche = None;
         self.index = None;
         #[cfg(feature = "gpu")]
         {
@@ -150,49 +179,101 @@ impl Viewer {
         Some([q[0], q[1], q[2], norm(q)])
     }
     pub fn werkzeuge(&mut self, ui: &mut Ui, m: &Modell) {
-        self.aktualisieren(m);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Einpassen").clicked() {
-                self.einpassen()
+        ui.horizontal_wrapped(|ui| self.bedienen(ui, m, Sprache::De, false));
+    }
+    fn richtungen(&mut self, ui: &mut Ui, m: &Modell, s: Sprache) {
+        if ui.button(s.t("Einpassen", "Adatta")).clicked() {
+            self.einpassen()
+        }
+        for (name, yaw, pitch) in [
+            ("Iso", -0.68, 0.54),
+            ("XY", 0., std::f32::consts::FRAC_PI_2),
+            ("XZ", 0., 0.),
+            ("YZ", -std::f32::consts::FRAC_PI_2, 0.),
+        ] {
+            if ui.button(name).clicked() {
+                self.blick.yaw = yaw;
+                self.blick.pitch = pitch
             }
-            for (name, yaw, pitch) in [
-                ("Iso", -0.68, 0.54),
-                ("XY", 0., std::f32::consts::FRAC_PI_2),
-                ("XZ", 0., 0.),
-                ("YZ", -std::f32::consts::FRAC_PI_2, 0.),
-            ] {
-                if ui.button(name).clicked() {
-                    self.blick.yaw = yaw;
-                    self.blick.pitch = pitch
-                }
+        }
+        if ui
+            .add_enabled(
+                self.gruppe.is_some(),
+                egui::Button::new(s.t("Zum Objekt", "Inquadra elemento")),
+            )
+            .clicked()
+        {
+            if let Some(k) = self.gruppe.clone() {
+                self.auf_gruppe(m, &k);
             }
-            if ui
-                .add_enabled(self.gruppe.is_some(), egui::Button::new("Zum Objekt"))
-                .clicked()
-            {
+        }
+        if ui
+            .button(s.t("Breitseite", "Vista frontale"))
+            .on_hover_text(s.t(
+                "Gerade auf die Wand oder das längliche Bauteil sehen",
+                "Guarda la parete o la trave di fronte",
+            ))
+            .clicked()
+        {
+            if self.blick.breitseite(&m.szene(), self.gruppe.as_deref()) {
+                self.hinweis = None;
                 if let Some(k) = self.gruppe.clone() {
                     self.auf_gruppe(m, &k);
-                }
-            }
-            if ui
-                .button("Breitseite")
-                .on_hover_text("Gerade auf die Wand oder das längliche Bauteil sehen")
-                .clicked()
-            {
-                if self.blick.breitseite(&m.szene(), self.gruppe.as_deref()) {
-                    self.hinweis = None;
-                    if let Some(k) = self.gruppe.clone() {
-                        self.auf_gruppe(m, &k);
-                    } else {
-                        self.einpassen();
-                    }
                 } else {
-                    self.hinweis =
-                        Some("Keine eindeutige Längsrichtung. Wähle eine Wand oder einen Träger.");
+                    self.einpassen();
                 }
+            } else {
+                self.hinweis = Some(s.t(
+                    "Keine eindeutige Längsrichtung. Wähle eine Wand oder einen Träger.",
+                    "Seleziona una parete o una trave con una direzione riconoscibile.",
+                ));
             }
-            ui.menu_button("Schnitt", |ui| {
-                if ui.selectable_label(self.schnitt.is_none(), "Aus").clicked() {
+        }
+        #[cfg(feature = "gpu")]
+        if gpu::config(ui.ctx()).is_some() {
+            ui.checkbox(&mut self.cpu, "CPU");
+        }
+    }
+    pub(super) fn bedienen(&mut self, ui: &mut Ui, m: &Modell, s: Sprache, kurz: bool) {
+        self.aktualisieren(m);
+        if kurz {
+            ui.menu_button(s.t("Ansicht", "Vista"), |ui| {
+                ui.set_min_width(140.);
+                self.richtungen(ui, m, s);
+                if let Some(g) = self.gruppe.clone() {
+                    let mut glas = self.glas.as_deref() == Some(&g);
+                    if ui
+                        .checkbox(
+                            &mut glas,
+                            s.t("Auswahl durchsichtig", "Selezione trasparente"),
+                        )
+                        .changed()
+                    {
+                        self.glas = glas.then_some(g)
+                    }
+                }
+                if self.glas.is_some()
+                    && ui
+                        .button(s.t("Transparenz aus", "Disattiva trasparenza"))
+                        .clicked()
+                {
+                    self.glas = None
+                }
+            });
+        } else {
+            self.richtungen(ui, m, s);
+        }
+        ui.menu_button(
+            if self.schnitt.is_some() {
+                s.t("Schnitt aktiv", "Sezione attiva")
+            } else {
+                s.t("Schnitt", "Sezione")
+            },
+            |ui| {
+                if ui
+                    .selectable_label(self.schnitt.is_none(), s.t("Aus", "Disattiva"))
+                    .clicked()
+                {
                     self.schnitt = None
                 }
                 for (j, key) in ["X", "Y", "Z"].into_iter().enumerate() {
@@ -205,25 +286,21 @@ impl Viewer {
                 }
                 if let Some((_, h, rev)) = &mut self.schnitt {
                     ui.add(egui::DragValue::new(h).speed(0.01).suffix(" m"));
-                    ui.checkbox(rev, "Gegenseite");
+                    ui.checkbox(rev, s.t("Gegenseite", "Inverti"));
                 }
-            });
-            ui.toggle_value(&mut self.messen, "Messen");
-            if self.messen && ui.small_button("Neu messen").clicked() {
-                self.strecke.clear()
-            }
-            if let Some([_, _, _, l]) = self.messung() {
-                ui.label(format!("{l:.4} m"));
-            }
-            #[cfg(feature = "gpu")]
-            if gpu::config(ui.ctx()).is_some() {
-                ui.checkbox(&mut self.cpu, "CPU");
-            }
-        });
+            },
+        );
+        ui.toggle_value(&mut self.messen, s.t("Messen", "Misura"));
+        if self.messen && ui.small_button(s.t("Neu messen", "Nuova misura")).clicked() {
+            self.strecke.clear()
+        }
+        if let Some([_, _, _, l]) = self.messung() {
+            ui.label(format!("{l:.4} m"));
+        }
         if let Some(text) = self.hinweis {
             ui.horizontal_wrapped(|ui| {
                 ui.label(text);
-                if ui.small_button("Schließen").clicked() {
+                if ui.small_button(s.t("Schließen", "Chiudi")).clicked() {
                     self.hinweis = None;
                 }
             });
@@ -236,7 +313,8 @@ impl Viewer {
         let mut z = m.szene();
         z.fachfarben = self.fachfarben;
         z.direktfarbe = self.direktfarbe;
-        let size = [groesse.x, groesse.y].map(|x| x.round().clamp(4., 4096.) as usize);
+        let grenze = ui.input(|i| i.max_texture_side.clamp(1, 4096)) as f32;
+        let size = [groesse.x, groesse.y].map(|x| x.round().clamp(1., grenze) as usize);
         let (r, a) = ui.allocate_exact_size(
             Vec2::new(size[0] as f32, size[1] as f32),
             Sense::click_and_drag(),
@@ -303,6 +381,7 @@ impl Viewer {
             ));
         }
         let b = self.bild.as_ref().unwrap();
+        self.bildflaeche = Some(r);
         let p = ui.painter_at(r);
         p.rect_filled(r, 0., Color32::from_rgb(243, 247, 250));
         if let Some(t) = &b.texture {

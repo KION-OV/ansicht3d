@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 pub const FORMAT: &str = "kionov.ansicht3d/1";
+pub(crate) const MAX_OBJEKTE: usize = 1_000_000;
+pub(crate) const MAX_ELEMENTE: usize = 8_000_000;
 
 /// Der Host nennt das tatsächlich vorliegende Koordinatensystem. PLAN-Rohdaten
 /// mit Y nach unten und bereits normalisierte PLAN-Ableitungen unterscheiden.
@@ -121,7 +123,7 @@ impl Paket {
         if self.staende.is_empty() || self.objekte.is_empty() {
             return Err("Für die 3D-Ansicht fehlen Quellstand oder Geometrie.".into());
         }
-        if self.objekte.len() > 1_000_000 || self.staende.len() > 16384 {
+        if self.objekte.len() > MAX_OBJEKTE || self.staende.len() > 16384 {
             return Err("Zu viele Objekte oder Quellstände".into());
         }
         for (key, s) in &self.staende {
@@ -164,7 +166,7 @@ impl Paket {
                 .saturating_add(o.linien.len())
                 .saturating_add(o.punkte.len());
             anzahl = anzahl.saturating_add(n);
-            if n == 0 || anzahl > 8_000_000 {
+            if n == 0 || anzahl > MAX_ELEMENTE {
                 return Err(format!("{} · Geometrieumfang prüfen", k.id));
             }
             if o.dreiecke.iter().any(|([a, b, c], _)| {
@@ -256,6 +258,10 @@ impl Modell {
             fachfarben: false,
             direktfarbe: false,
         }
+    }
+    /// Kennungen der sichtbaren Objekte. Für den Rückweg den fachlichen Bezug verwenden.
+    pub fn kennungen(&self) -> &[Kennung] {
+        &self.obj
     }
     pub fn kennung(&self, nummer: u32) -> Option<&Kennung> {
         self.obj.get(nummer.checked_sub(1)? as usize)

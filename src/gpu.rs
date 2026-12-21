@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use w::util::DeviceExt;
 #[derive(Clone)]
 pub struct Config {
-    format: w::TextureFormat,
-    max_bytes: u64,
+    pub format: w::TextureFormat,
+    pub max_bytes: u64,
     pub software: bool,
     pub name: String,
 }
@@ -29,7 +29,15 @@ pub fn gpu_init(cc: &eframe::CreationContext<'_>) {
             max_bytes: state.device.limits().max_buffer_size,
             software: state.adapter.get_info().device_type == w::DeviceType::Cpu,
         };
+        if std::env::var_os("KIONOV_3D_DIAGNOSE").is_some() {
+            eprintln!(
+                "KIONOV 3D · WGPU · {} · Software={}",
+                config.name, config.software
+            );
+        }
         cc.egui_ctx.data_mut(|d| d.insert_temp(id(), config));
+    } else if std::env::var_os("KIONOV_3D_DIAGNOSE").is_some() {
+        eprintln!("KIONOV 3D · CPU");
     }
 }
 pub fn config(c: &egui::Context) -> Option<Config> {
@@ -38,17 +46,17 @@ pub fn config(c: &egui::Context) -> Option<Config> {
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
-struct Uniform {
-    right: [f32; 4],
-    up: [f32; 4],
-    depth: [f32; 4],
-    pixels: [f32; 4],
-    lo: [f32; 4],
-    hi: [f32; 4],
-    keys: [u32; 4],
+pub struct Uniform {
+    pub right: [f32; 4],
+    pub up: [f32; 4],
+    pub depth: [f32; 4],
+    pub pixels: [f32; 4],
+    pub lo: [f32; 4],
+    pub hi: [f32; 4],
+    pub keys: [u32; 4],
 }
 impl Uniform {
-    fn new(c: &Camera, [w, h]: [usize; 2], radius: f32, srgb: bool) -> Self {
+    pub fn new(c: &Camera, [w, h]: [usize; 2], radius: f32, srgb: bool) -> Self {
         let (w, h) = (w.max(1) as f32, h.max(1) as f32);
         let row = |a: V, k: f32, d: f32| [a.0 * k, a.1 * k, a.2 * k, d];
         Self {
@@ -58,11 +66,65 @@ impl Uniform {
             pixels: [2. / w, 2. / h, c.scale, if srgb { 1. } else { 0. }],
             lo: [0.; 4],
             hi: [0.; 4],
-            keys: [0; 4],
+            keys: [0, 0, 0, 3],
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Visual {
+    pub lo: [f32; 4],
+    pub hi: [f32; 4],
+    pub keys: [u32; 4],
+}
+impl Default for Visual {
+    fn default() -> Self {
+        Self {
+            lo: [0.; 4],
+            hi: [0.; 4],
+            keys: [0, 0, 0, 3],
+        }
+    }
+}
+impl Uniform {
+    pub fn with(mut self, mode: Visual) -> Self {
+        self.lo = mode.lo;
+        self.hi = mode.hi;
+        self.keys = mode.keys;
+        self
+    }
+    pub fn point(mut self, normalized: [f32; 2]) -> Self {
+        for (row, size, x) in [
+            (&mut self.right, self.pixels[0], 2. * normalized[0] - 1.),
+            (&mut self.up, self.pixels[1], 1. - 2. * normalized[1]),
+        ] {
+            row[3] -= x;
+            for v in row.iter_mut() {
+                *v *= 2. / size
+            }
+        }
+        self.pixels[0] = 2.;
+        self.pixels[1] = 2.;
+        self
+    }
+}
+/// Einmaliger Upload. Änderbare CAD-Geometrie braucht zusätzlich COPY_DST.
+pub fn geometriepuffer<T: Pod>(
+    d: &w::Device,
+    label: &str,
+    data: &[T],
+    aenderbar: bool,
+) -> w::Buffer {
+    let mut usage = w::BufferUsages::VERTEX;
+    if aenderbar {
+        usage |= w::BufferUsages::COPY_DST;
+    }
+    d.create_buffer_init(&w::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::cast_slice(data),
+        usage,
+    })
+}
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Item {
@@ -71,7 +133,7 @@ struct Item {
     c: [f32; 3],
     rgb: u32,
     group_id: u32,
-    width: f32,
+    breite_oder_licht: f32,
 }
 struct Batch {
     data: w::Buffer,
@@ -128,13 +190,20 @@ impl Model {
         let face = z
             .flaechen
             .iter()
-            .map(|&([a, b, c], f, i)| Item {
-                a: p(a),
-                b: p(b),
-                c: p(c),
-                rgb: rgb(f),
-                group_id: group(i),
-                width: 0.,
+            .filter_map(|&([a, b, c], f, i)| {
+                let v = super::kreuz(super::minus(b, a), super::minus(c, a));
+                let l = super::norm(v);
+                if l < 1e-14 {
+                    return None;
+                }
+                Some(Item {
+                    a: p(a),
+                    b: p(b),
+                    c: p(c),
+                    rgb: rgb(f),
+                    group_id: group(i),
+                    breite_oder_licht: super::bild::licht(super::mal(v, 1. / l)),
+                })
             })
             .collect();
         let line = z
@@ -146,7 +215,7 @@ impl Model {
                 c: [0.; 3],
                 rgb: rgb(f),
                 group_id: group(i),
-                width: w,
+                breite_oder_licht: w,
             })
             .chain(z.marken.iter().filter(|m| m.symbol == "·").map(|m| Item {
                 a: p(m.p),
@@ -154,7 +223,7 @@ impl Model {
                 c: [0.; 3],
                 rgb: rgb(m.farbe),
                 group_id: group(m.id),
-                width: 3.3,
+                breite_oder_licht: 3.3,
             }))
             .collect();
         Arc::new(Self {
@@ -174,6 +243,7 @@ impl Model {
         schnitt: Option<(usize, f64, bool)>,
     ) {
         let mut u = Uniform::new(&b.cam, b.size, z.mass as f32, self.config.format.is_srgb());
+        u.keys = [0; 4];
         u.keys[0] = b
             .wahl
             .as_ref()
@@ -228,11 +298,7 @@ impl Buffers {
             (m.config.max_bytes.min(64 << 20) as usize / std::mem::size_of::<Item>()).max(1);
         for (i, items) in data.into_iter().enumerate() {
             for c in items.chunks(limit) {
-                let buffer = d.create_buffer_init(&w::util::BufferInitDescriptor {
-                    label: Some("KIONOV 3D · Geometrie"),
-                    contents: bytemuck::cast_slice(c),
-                    usage: w::BufferUsages::VERTEX,
-                });
+                let buffer = geometriepuffer(d, "KIONOV 3D · Geometrie", c, false);
                 batches.push(Batch {
                     data: buffer,
                     count: c.len() as u32,

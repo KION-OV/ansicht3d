@@ -10,6 +10,16 @@ const DARK: Rgb = [46, 67, 82];
 #[derive(Default, Clone, Copy)]
 pub struct V(pub f32, pub f32, pub f32);
 impl V {
+    pub fn len(self) -> f32 {
+        self.dot(self).sqrt()
+    }
+    pub fn side(self) -> Self {
+        Self(-self.1, self.0, 0.)
+    }
+    pub fn z(self, h: f32) -> Self {
+        Self(self.0, self.1, h)
+    }
+
     pub fn dot(self, b: Self) -> f32 {
         self.0 * b.0 + self.1 * b.1 + self.2 * b.2
     }
@@ -59,6 +69,18 @@ impl Camera {
         h: usize,
         quelle: crate::Herkunft,
     ) -> Self {
+        Self::aus_punkten(sc.iter().copied(), yaw, pitch, w, h, quelle)
+    }
+    /// Passt eine beliebige, bereits relativ zum lokalen Ursprung gerechnete
+    /// Geometrie ein. Auch CAD-Modelle werden ohne zweiten Punktpuffer abgetastet.
+    pub fn aus_punkten(
+        punkte: impl IntoIterator<Item = V>,
+        yaw: f32,
+        pitch: f32,
+        w: usize,
+        h: usize,
+        quelle: crate::Herkunft,
+    ) -> Self {
         let (s, c) = yaw.sin_cos();
         let (up, flat) = pitch
             .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2)
@@ -91,8 +113,8 @@ impl Camera {
             t = t.min(p.1);
             b = b.max(p.1);
         };
-        for p in sc {
-            include(*p);
+        for p in punkte {
+            include(p);
         }
         if !l.is_finite() {
             l = -5.;
@@ -122,7 +144,9 @@ impl Camera {
         )
     }
 }
-fn spans(q: [V; 4], w: usize, h: usize, mut emit: impl FnMut(usize, usize, usize)) {
+/// Halboffene Pixelintervalle. Auch die Schattenkarte verwendet diese
+/// Abtastung, sodass aneinanderliegende Flächen keine Lücken haben.
+pub fn spans(q: [V; 4], w: usize, h: usize, mut emit: impl FnMut(usize, usize, usize)) {
     let y0 = q.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
     let y1 = q.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
     for y in ((y0 - 0.5).ceil() as usize)..((y1 - 0.5).ceil() as usize).min(h) {
@@ -147,30 +171,47 @@ fn spans(q: [V; 4], w: usize, h: usize, mut emit: impl FnMut(usize, usize, usize
 pub struct Canvas {
     pub owner: Vec<u32>,
     pub referenz: bool,
-    w: usize,
-    h: usize,
-    ss: usize,
+    pub w: usize,
+    pub h: usize,
+    pub ss: usize,
     pub scale: f32,
-    color: Vec<Rgb>,
+    pub color: Vec<Rgb>,
     pub depth: Vec<f32>,
-    normal: Vec<u8>,
+    pub normal: Vec<u8>,
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize, ss: usize, cam: &Camera) -> Self {
+        let mut raster = Self::mit_hintergrund(w, h, ss, cam, vec![[243, 247, 250]; w * h]);
+        raster.owner = vec![0; w * h];
+        raster
+    }
+    /// Für CAD mit eigenem räumlichen Trefferindex entfällt der zusätzliche
+    /// Objektpuffer. Die Farben stammen etwa aus der Boden- und Schattenkarte.
+    pub fn mit_hintergrund(w: usize, h: usize, ss: usize, cam: &Camera, color: Vec<Rgb>) -> Self {
+        assert_eq!(color.len(), w * h);
+        assert!(ss == 1 || ss == 2);
         Self {
             w,
             h,
             ss,
             scale: cam.scale,
-            color: vec![[243, 247, 250]; w * h],
+            color,
             depth: vec![f32::NEG_INFINITY; w * h],
             normal: vec![0; w * h],
-            owner: vec![0; w * h],
+            owner: Vec::new(),
             referenz: false,
         }
     }
     pub fn face(&mut self, q: [V; 4], color: Rgb, normal: u8, owner: u32) {
+        self.flaeche::<false>(q, color, normal, owner)
+    }
+    /// Transparente Scheiben werden am vorhandenen Tiefenpuffer geprüft. Sie
+    /// übermalen weder die Tiefe noch die dahinter liegende Objektkennung.
+    pub fn glas(&mut self, q: [V; 4], color: Rgb) {
+        self.flaeche::<true>(q, color, 0, 0)
+    }
+    fn flaeche<const GLAS: bool>(&mut self, q: [V; 4], color: Rgb, normal: u8, owner: u32) {
         let a = q[0];
         let b = q[1] - a;
         let c = q[3] - a;
@@ -187,10 +228,24 @@ impl Canvas {
             for x in x0..x1 {
                 let i = y * w + x;
                 if z >= self.depth[i] {
-                    if self.referenz {
+                    if GLAS {
+                        let sx = x as f32 + 0.5 - a.0;
+                        let u = (sx * c.1 - sy * c.0) / det;
+                        let v = (b.0 * sy - b.1 * sx) / det;
+                        let band = (u * 2.7 - v * 0.68).rem_euclid(1.);
+                        let glint = if band < 0.145 || (0.18..0.205).contains(&band) {
+                            0.36
+                        } else {
+                            0.
+                        };
+                        let c = mix(color, [232, 250, 255], v * 0.22 + glint);
+                        self.color[i] = mix(self.color[i], c, 0.68);
+                    } else if self.referenz {
                         self.color[i] = mix(self.color[i], mix(color, [10, 107, 138], 0.44), 0.29);
                     } else {
-                        self.owner[i] = owner;
+                        if !self.owner.is_empty() {
+                            self.owner[i] = owner;
+                        }
                         self.depth[i] = z;
                         self.color[i] = color;
                         self.normal[i] = normal;
@@ -216,6 +271,18 @@ impl Canvas {
                 for j in [i - 1, i + 1, i - self.w, i + self.w] {
                     let step = self.depth[i] - self.depth[j];
                     if step > threshold {
+                        // Eine durchgehende, fast parallel zum Blick laufende Fläche
+                        // hat große Tiefenschritte ohne sichtbare Kante.
+                        let gegen = i + i - j;
+                        if n == self.normal[j]
+                            && n == self.normal[gegen]
+                            && (self.depth[gegen] - self.depth[i] - step).abs() < 0.05 * threshold
+                            && (self.owner.is_empty()
+                                || (self.owner[i] == self.owner[j]
+                                    && self.owner[i] == self.owner[gegen]))
+                        {
+                            continue;
+                        }
                         ink = ink.max(if self.normal[j] == 0 { 0.95 } else { 0.66 });
                     } else if n != self.normal[j] && step.abs() < threshold {
                         ink = ink.max(if n == 255 { 0.62 } else { 0.38 });
@@ -311,7 +378,7 @@ impl Canvas {
                         }
                         self.color[k] = c;
                         self.depth[k] = p.2.max(self.depth[k]);
-                        if id != 0 {
+                        if id != 0 && !self.owner.is_empty() {
                             self.owner[k] = id;
                         }
                     }

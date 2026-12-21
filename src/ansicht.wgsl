@@ -38,7 +38,7 @@ struct Item {
     @location(2) c:vec3f,
     @location(3) rgb:u32,
     @location(4) group_id:u32,
-    @location(5) width:f32,
+    @location(5) width_or_light:f32,
 }
 struct Draw {
     @builtin(position) clip:vec4f,
@@ -58,8 +58,8 @@ fn tint(v:Item, light:f32, hot:vec3f)->vec4f {
 }
 @vertex
 fn face(v:Item, @builtin(vertex_index) i:u32) -> Draw {
-    let n = abs(normalize(cross(v.b-v.a,v.c-v.a)));
-    let light = 0.76 + 0.21*n.z + 0.09*n.x;
+    // Gleiche in f64 ermittelte Normale wie in der Softwareausgabe.
+    let light = v.width_or_light;
     let p = select(select(v.a,v.b,i==1u),v.c,i==2u);
     return Draw(project(p),p,tint(v,light,vec3f(0.0,0.62745,0.69412)),vec2f(0.0),vec2f(0.0),v.group_id);
 }
@@ -73,7 +73,7 @@ fn line(v:Item, @builtin(vertex_index) i:u32) -> Draw {
     let ortho = vec2f(-dir.y,dir.x);
     let end = select(0.0,1.0,i==1u||i==2u||i==4u);
     let side = select(-1.0,1.0,i==2u||i==4u||i==5u);
-    let radius = max(0.42,v.width*0.5) + select(0.0,0.5,chosen(v));
+    let radius = max(0.42,v.width_or_light*0.5) + select(0.0,0.5,chosen(v));
     let extra = (end*2.0-1.0)*(radius+0.65);
     let across = side*(radius+0.65);
     let xy = mix(a.xy,b.xy,end) + (ortho*across+dir*extra)*cam.pixels.xy;

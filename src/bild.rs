@@ -3,6 +3,11 @@
 //! SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use egui::{TextureHandle, TextureOptions, Vec2};
+/// Richtungslicht für beide Renderwege. n und -n ergeben dieselbe Helligkeit.
+/// Auf geneigten Flächen bleibt die Richtung des Firsts erkennbar.
+pub(super) fn licht(n: Punkt) -> f32 {
+    (0.76 + 0.21 * n[2].abs() + 0.09 * n[0].abs() + n[2] * (0.17 * n[0] + 0.11 * n[1])) as f32
+}
 #[derive(Clone, Copy)]
 pub struct Darstellung<'a> {
     pub size: [usize; 2],
@@ -84,7 +89,12 @@ impl Bild {
         hintergrund: impl FnOnce(&mut dyn FnMut(Punkt, Punkt, Rgb)),
     ) -> Self {
         let wahl = k.wahl;
-        let size = k.size.map(|x| x.clamp(1, 4096));
+        let grenze = if k.gpu {
+            4096
+        } else {
+            ctx.input(|i| i.max_texture_side.clamp(1, 4096))
+        };
+        let size = k.size.map(|x| x.clamp(1, grenze));
         let ss = if k.gpu || size[0] * size[1] > 2_000_000 {
             1
         } else {
@@ -142,7 +152,7 @@ impl Bild {
                     } else {
                         c
                     };
-                    let light = 0.76 + 0.21 * n[2].abs() + 0.09 * n[0].abs();
+                    let light = licht(n) as f64;
                     hue.map(|a| (a as f64 * light).round() as u8)
                 };
                 let mut poly = [V::default(); 4];

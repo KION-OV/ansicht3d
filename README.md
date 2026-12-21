@@ -1,19 +1,52 @@
 # KIONOV Ansicht 3D
 
-`kionov-ansicht3d` 0.1.0 ist der in [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d) gepflegte gemeinsame Viewer für native egui-Anwendungen. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
+`kionov-ansicht3d` 0.2.0 ist der in [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d) gepflegte gemeinsame Viewer für native egui-Anwendungen. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
 
 Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KIONOV.plan**, Stand `e37726a`, `Plan-Rust/src/raum.rs` und `Plan-Rust/src/raum/` zurück. Die Fassung aus **KIONOV.struct**, `module/ansicht3d`, ergänzt freie Flächen, Profile, Linien, Punkte, die Trefferprüfung und `kionov.ansicht3d/1`. Die [AGPL-3.0-Lizenz](LICENSE) und die Herkunftsangaben der Quelldateien gehören zur Übernahme. Die synthetische [Fassadenszene](tests/Pruefszene.json) stammt aus der gemeinsamen Koordination vom 21.12.2026.
 
 ## Einbau
 
-Übernimm die durch `SHA256SUMS` festgelegten Paketdateien und die Prüfliste in den eigenen Quellbaum. Die Sperrdatei im Hauptverzeichnis gehört zum eigenständigen Build. Halte den gewählten Commit von KION-OV/ansicht3d, den Pfad, die Paketversion, die aktivierten Merkmale und den SHA-256 der Datei `SHA256SUMS` fest. Prüfe jede darin aufgeführte Datei und die Dateiliste. Ein benachbarter Checkout ist entbehrlich. Ändere den Viewer in der führenden Fassung und aktualisiere die übernommene Kopie gemeinsam mit ihren Tests.
+Die führende Fassung liegt im privaten Repository [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d). Jede Anwendung baut ihre geprüfte Version direkt aus `module/ansicht3d`. So bleiben ältere Projekte reproduzierbar. Zum Bauen genügen der jeweilige Quellbaum und die in seiner Cargo-Sperrdatei genannten, lokal verfügbaren Abhängigkeiten. Die Aktualisierung erfolgt bewusst im Entwicklungszweig des Produkts.
 
 ```toml
 [dependencies]
-kionov-ansicht3d = { path = "module/ansicht3d" }
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.0", features = ["nativ", "plan"] }
 ```
 
-Standardmäßig benötigt der Viewer egui 0.31.1 und serde. Die Bildausgabe funktioniert auch mit Glow. Für WGPU aktiviere `features = ["gpu"]`, starte eframe mit `depth_buffer: 32` und rufe in der Erzeugungsfunktion `kionov_ansicht3d::gpu::gpu_init(cc)` auf. Nutze pro gleichzeitig sichtbarer Zeichenfläche einen eigenen `Viewer`. Das Fachmodell und die Kamera bleiben zwischen Bildern erhalten.
+| Merkmal | Einsatz |
+| --- | --- |
+| Standard | egui 0.31.1 mit CPU-Rasterung, geometrischer Auswahl, Ebenen, Schnitten und Messung |
+| `plan` | `plan::Grundlage` und `plan::Fenster` für geprüfte KPLAN-2-Abbilder, dazu konkave Platten und horizontale Zonengrenzen |
+| `gpu` | WGPU für Anwendungen mit eigenem eframe-Start. 32-Bit-Tiefe und `ansicht3d::gpu::gpu_init(cc)` im Fensterkonstruktor verwenden |
+| `nativ` | Desktopstart über `ansicht3d::nativ::starten` mit WGPU und CPU/Glow. Bei WGPU-Initialisierungsfehlern vor dem Programmstart steht derselbe einmalige Konstruktor für Glow bereit |
+
+Nutze pro gleichzeitig sichtbarer Zeichenfläche einen eigenen `Viewer`. Das Fachmodell und die Kamera bleiben zwischen Bildern erhalten. Mit `KIONOV_3D_DIAGNOSE=1` meldet der native Start den verwendeten Grafikadapter oder den CPU-Modus in der lokalen Fehlerausgabe.
+
+### Eine Version übernehmen
+
+Im zentralen Repository den geprüften Commit auschecken. Python ab 3.11 genügt für das Werkzeug. Als Ziel jeweils den Ordner mit der Cargo.toml der Anwendung angeben. Im PLAN-Repository ist das `Plan-Rust`, in BUILDINGPHYSICS `Buildingphysics-Rust`.
+
+```powershell
+python -B Werkzeuge/uebernehmen.py --check
+python -B Werkzeuge/uebernehmen.py --installieren "C:\Projekte\KIONOV-view"
+cargo tree --offline --depth 1 --manifest-path "C:\Projekte\KIONOV-view\Cargo.toml"
+python -B Werkzeuge/uebernehmen.py --check "C:\Projekte\KIONOV-view"
+cargo test --locked --offline --manifest-path "C:\Projekte\KIONOV-view\Cargo.toml"
+```
+
+`module/ansicht3d.json` hält Paket, Version, Commit, Pfad, Merkmale und SHA-256 der Prüfliste fest. Das Werkzeug vergleicht alle Dateien und den Cargo-Eintrag, erkennt Zusatzdateien und lehnt veränderte Kopien sowie Verzeichnisverweise ab. Beim Wechsel der Version werden Paket und Versionsbindung gemeinsam ausgetauscht. Weitere Sperrdateien wie `Linux/Cargo.lock` im Fachprojekt aktualisieren. Im Produkt anschließend die Änderungen prüfen und mit seinen Tests sichern.
+
+Eine Änderung der Engine beginnt in der zentralen Fassung. Nach der Bearbeitung `cargo fmt --all` und `python -B Werkzeuge/uebernehmen.py --pruefliste` ausführen. Paket, Prüfliste und Tests im selben Commit speichern. Änderungen vor der Übernahme in die Programme mit der gemeinsamen Szene prüfen.
+
+### PLAN-Datei und Rücksprung
+
+Der Host öffnet seine Datei mit dem vorhandenen Leser und prüft Berechtigung und Revisionskette. `Grundlage::kplan` bekommt den Projektkopf, die freigegebenen Objektzeilen, Revisionsnummer und Prüfwert aus genau diesem Stand. Objektzeilen nach Token sortieren. Die Anzeige liest keine Datenbank und schreibt keine Projektdatei. Pro Modell genügen eine Grundlage und ein eigener Fensterzustand je Anzeige.
+
+`Fenster::zeigen` erhält die unabhängig aufgelösten Werte für Projekt, Modell, angezeigte Revision und Revisionsprüfwert. Weichen sie ab, verwirft es die bisherige Ansicht. Der Host prüft die Berechtigung bei jedem Standwechsel. Gibt eine lokale Einmodelldatei keine Modellkennung an, dient ausschließlich für die Anzeige die Projektkennung. Widersprüchliche Modellkennungen sperren die Ansicht.
+
+Die Rückgabe `Wahl::Objekt` enthält den unveränderten Token und das Geschoss. Vor einem Sprung in die Fachfunktion ordnet der Host den Token seinem aktuellen Bestand zu. Eine zusätzliche Dach- oder Deckenfläche kann ohne eigenen Eintrag in einer 2D-Liste bleiben. Ein leerer Klick löst die Auswahl. Die gemeinsame Ansicht öffnet das ganze Modell oder ein Geschoss. In **Ebenen** werden Bauteilgruppen gefiltert, in **Ansicht** Blickrichtung, Auswahlfokus und Transparenz eingestellt. **Schnitt** wählt Achse, Lage und Richtung. **Messen** erfasst zwei Punkte der sichtbaren Geometrie in Metern.
+
+Das Vergleichsmodell umfasst unter anderem Wände mit Öffnungen, Platten, Dächer, gerade Treppen, Zeichnungslinien und Technikpunkte. Unvollständige Geometrie wird über `Gebaeude::hinweise` kenntlich gemacht. Die CAD-Bearbeitung, Eingabedaten, Berechnungen und die Auflösung fachspezifischer Kennungen bleiben in der Anwendung. Ein übereinstimmender Geometrieprüfwert belegt den gleichen übergebenen Ausschnitt. Über Vollständigkeit des CAD-Projekts oder die fachliche Freigabe entscheidet er nicht.
 
 ### Mit Ebenen und Rücksprung zum Bauteil
 
@@ -67,4 +100,16 @@ PLAN und die native Bauphysik verwenden im abgeglichenen Stand egui 0.31.1. Die 
 
 ## Prüfung
 
-`cargo test --locked -p kionov-ansicht3d` prüft im Workspace die CPU-Fassung. Die Szene umfasst Wand, Öffnungen, Sturz, Zone und eine um 12 mm versetzte Variante bei großem Weltursprung. Raster und Sehstrahl werden auch bei Schnitt, ausgeblendeten Ebenen und unterschiedlichen Quellständen verglichen. Der WGPU-Pass ist zusätzlich im Host zu prüfen. STRUCT verwendet beide Wege und bietet den Austausch unter **Dokumentation → 3D-Modell für weitere Fachbereiche** an.
+```powershell
+cargo test --locked --offline --no-default-features
+cargo test --locked --offline --features plan
+cargo test --locked --offline --all-features
+```
+
+Für den Programmvergleich eine synthetische, freigegebene KPLAN-Datei und die vollständigen Pfade der gebauten Anwendungen angeben. Bei BUILDINGPHYSICS muss der zum Programm gehörende PlanReader daneben liegen. Der Vergleich prüft alle abgegebenen Geometrie- und Quellenwerte sowie die unveränderte Eingabedatei. Mit `--ohne-hinweise` müssen alle Teilgeometrien ohne Hinweise eingelesen worden sein. Das Ergebnis enthält weder den Projektpfad noch Bauteildaten.
+
+~~~powershell
+python -B Werkzeuge/abgleich.py --ohne-hinweise Referenzhaus.kplan .\Programme\kionov-plan.exe .\Programme\kionov-view.exe
+~~~
+
+Die synthetische Szene umfasst eine Wand, Öffnungen, einen Sturz, eine Zone und eine um 12 mm versetzte Variante bei großem Weltursprung. Raster und Sehstrahl werden auch bei Schnitt, ausgeblendeten Ebenen und unterschiedlichen Quellständen verglichen. Weitere Tests prüfen das PLAN-Abbild, die Geschosshöhen, echte Öffnungen, die Revisionssperre und den Flächeninhalt ausgesparter Polygone. Der Gerätetest des WGPU-Passes erfolgt im laufenden Fachprogramm.
