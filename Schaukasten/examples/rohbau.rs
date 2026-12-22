@@ -323,10 +323,10 @@ fn prueffeld(m: &mut Bestand) -> Result<Pruefbericht, String> {
         .chain(basis + 409..=basis + FELD)
         .collect();
     let mut bericht = m.pruefen(&ids, 0., Some((basis + STAHL + 1, 0.05)))?;
-    // Bügel und Längseisen mit den Stäben der Decke auf Kollision prüfen.
-    let mut korb: Vec<_> = (basis + 1..=basis + FELD).collect();
-    korb.extend(basis + GERADE + 1..=basis + GERADE + 40);
-    bericht.kollisionen = m.pruefen(&korb, 0., None)?.kollisionen;
+    // Die vier benachbarten Felder des Eckblocks gemeinsam prüfen.
+    let g = oberstes(m);
+    let felder = [0, 1, 10, 11].map(|i| feld_ids(g, i));
+    bericht.kollisionen = m.pruefen_felder(&felder, 0.)?.kollisionen;
     m.markieren(&bericht);
     Ok(bericht)
 }
@@ -352,6 +352,70 @@ fn feld_ids(g: u32, i: u32) -> Vec<u32> {
         }
     }
     ids
+}
+// Gegenprobe über alle Felder und Geschosse. Der zweite Lauf verlängert
+// ein Längseisen je Geschoss absichtlich bis ins nächste Feld.
+fn kollisionen() -> Result<(), String> {
+    let mut m = bestand();
+    for n in nummern() {
+        m.setzen(block(n)?)?
+    }
+    let gruppen: Vec<_> = (0..ETAGEN)
+        .flat_map(|g| (0..100).map(move |i| feld_ids(g, i)))
+        .collect();
+    let summe: usize = gruppen.iter().map(Vec::len).sum();
+    assert_eq!(summe, (ETAGEN * STAHL) as usize);
+    let start = Instant::now();
+    let bericht = m.pruefen_felder(&gruppen, 0.)?;
+    let basis = bericht.kollisionen.len();
+    println!(
+        "{summe} Stäbe · {} Felder · {basis} Paare in {:?}",
+        gruppen.len(),
+        start.elapsed()
+    );
+    if GROSS {
+        assert_eq!(basis, 1_628_000)
+    }
+    for g in 0..ETAGEN {
+        let mut st = Vec::new();
+        for i in [0, 1, 10, 11] {
+            let a = g * ETAGE + i * FELD;
+            for id in a + 1..=a + FELD {
+                st.push(*m.stab(id).ok_or("Stab fehlt")?)
+            }
+        }
+        st[400].achse[1][0] = 10.10;
+        m.setzen(Block::neu(g * 100 + 4, st)?)?;
+    }
+    let start = Instant::now();
+    let nachher = m.pruefen_felder(&gruppen, 0.)?;
+    let mut neu = Vec::new();
+    let mut alt = bericht.kollisionen.iter().peekable();
+    for p in &nachher.kollisionen {
+        if alt
+            .peek()
+            .is_some_and(|b| (b.stab, b.gegenueber) == (p.stab, p.gegenueber))
+        {
+            alt.next();
+        } else {
+            neu.push((p.stab, p.gegenueber))
+        }
+    }
+    assert!(alt.next().is_none(), "Vorhandenes Paar verloren");
+    let erwartet: Vec<_> = (0..ETAGEN)
+        .map(|g| {
+            let a = g * ETAGE + 401;
+            (a, a + FELD)
+        })
+        .collect();
+    assert_eq!(neu, erwartet);
+    println!(
+        "{} Paare · alle {} zusätzlichen Feldübertritte gefunden in {:?}",
+        nachher.kollisionen.len(),
+        neu.len(),
+        start.elapsed()
+    );
+    Ok(())
 }
 fn felder() -> Result<(), String> {
     let start = Instant::now();
@@ -487,13 +551,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
         Some("--pruefen") => pruefen()?,
         Some("--felder")=>felder()?,
+        Some("--kollisionen")=>kollisionen()?,
         #[cfg(feature = "fenster")]
         Some("--fenster") => fenster::start(false)?,
         #[cfg(feature = "fenster")]
-        Some("--gpu-test") | Some("--glatt-test") => fenster::start(true)?,
+        Some("--stahl-test"|"--stahl-glatt"|"--gpu-test"|"--glatt-test") => fenster::start(true)?,
         _ => {
             return Err(
-                "Option --pruefen, --felder oder mit Feature fenster --fenster, --glatt-test bzw. --gpu-test wählen."
+                "Option --pruefen, --felder, --kollisionen oder mit Feature fenster --fenster, --glatt-test, --gpu-test, --stahl-glatt bzw. --stahl-test wählen."
                     .into(),
             )
         }

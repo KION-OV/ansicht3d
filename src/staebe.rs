@@ -104,6 +104,7 @@ pub struct Bestand {
     glas: HashSet<u32>,
     huellen: HashMap<u32, Vec<(u32, std::sync::Weak<Block>)>>,
     licht: bool,
+    direkt: bool,
     marken: HashMap<u32, Arc<HashMap<u32, Rgb>>>,
     bloecke: BTreeMap<u32, Arc<Block>>,
     objekt: HashMap<u32, (u32, usize)>,
@@ -142,6 +143,7 @@ impl Bestand {
             glas: HashSet::new(),
             huellen: HashMap::new(),
             licht: false,
+            direkt: false,
             marken: HashMap::new(),
             bloecke: BTreeMap::new(),
             objekt: HashMap::new(),
@@ -288,6 +290,12 @@ impl Bestand {
         } else {
             0..b.len()
         }
+    }
+    /// Deaktiviert den optionalen GPU-Verdeckungstest für Vergleichsbilder.
+    /// Bei false entscheidet der Renderer abhängig von Szene und Gerätefunktionen.
+    /// Das CPU-Raster und die Zeigerprobe verwenden immer alle Kandidaten.
+    pub fn direkt_zeichnen(&mut self, an: bool) {
+        self.direkt = an;
     }
     /// Anzahl der logischen Objekte, einschließlich Bauteilen und ausgeblendeten Blöcken.
     pub fn anzahl(&self) -> usize {

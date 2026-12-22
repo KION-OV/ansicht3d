@@ -20,6 +20,6 @@ opt-level = 3
 [dependencies]
 serde_json = "1"
 earcutr = "=0.5.0"
-ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.5" }
+ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.6" }
 png = "=0.18.1"
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts"], optional = true }

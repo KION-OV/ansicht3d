@@ -1,16 +1,16 @@
 # KIONOV Ansicht 3D
 
-`kionov-ansicht3d` 0.2.5 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
+`kionov-ansicht3d` 0.2.6 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
 
 Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KIONOV.plan**, Stand `e37726a`, `Plan-Rust/src/raum.rs` und `Plan-Rust/src/raum/` zurück. Die Fassung aus **KIONOV.struct**, `module/ansicht3d`, ergänzt freie Flächen, Profile, Linien, Punkte, die Trefferprüfung und `kionov.ansicht3d/1`. Die [AGPL-3.0-Lizenz](LICENSE) und die Herkunftsangaben der Quelldateien gehören zur Übernahme. Die synthetische [Fassadenszene](tests/Pruefszene.json) stammt aus der gemeinsamen Koordination vom 21.12.2026.
 
 ## Einbau
 
-Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die lokale Version 0.2.5 und zeigt zusätzlich das gerenderte Bild.
+Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die lokale Version 0.2.6 und zeigt zusätzlich das gerenderte Bild.
 
 ### Direkt aus Git
 
-Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.5 erhalten.
+Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.6 erhalten.
 
 ```toml
 [dependencies]
@@ -18,7 +18,7 @@ ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/an
 egui = { version = "=0.31.1", default-features = false }
 ```
 
-Für **0.2.5** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
+Für **0.2.6** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
 
 Nach der Änderung in der Anwendung einmal `cargo fetch` mit Netzzugang ausführen, die erzeugte `Cargo.lock` prüfen und im Anwendungsprojekt mitführen. Danach baut `cargo build --locked --offline` aus dem lokalen Cargo-Bestand. Ein frischer Rechner benötigt vorab auch die externen Crates und bei Git-Bezug den Git-Stand im Cargo-Cache.
 
@@ -28,7 +28,7 @@ Für die versionierte Übernahme ins Anwendungsprojekt gilt folgender Eintrag. N
 
 ```toml
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.5" }
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.6" }
 ```
 
 | Merkmal | Einsatz |
@@ -130,7 +130,44 @@ cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example ro
 cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features fenster,gross -- --fenster
 ```
 
-Für einen zusätzlichen feldweisen Durchlauf mit allen zehn Millionen Stäben den folgenden Befehl ausführen.
+#### Bildrate bei vollständig eingeblendeter Bewehrung
+
+```sh
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features fenster,gross -- --stahl-test
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features fenster,gross -- --stahl-glatt
+```
+
+Beide Läufe drehen die Ansicht **Nur Stahl** mit allen zehn Millionen Stäben ohne Beton. Die Fernansicht enthält 13,2 Millionen Achsensegmente. In jedem Messbild prüft der Schaukasten die logische Objektzahl vor dem Tiefentest. Stäbe hinter anderen Stäben können dasselbe Pixel belegen. Die Anzahl unterscheidbarer Stäbe in einem Einzelbild hängt damit auch von der Auflösung ab.
+
+Nach 20 Aufwärmbildern misst der Test 120 aufeinanderfolgende Bildintervalle einschließlich Fensterbetrieb und Warten auf die GPU. Er meldet Bildrate, Median, 95. Perzentil, langsamstes Bild und die Zahl der Intervalle über 33⅓ ms. Der Test verlangt mindestens 30 FPS und prüft dafür auch das langsamste der 120 Intervalle gegen die Grenze von 33⅓ ms. Ladezeit und erster Pufferaufbau liegen außerhalb der Messung. Die Werte hängen von Hardware, Fenstergröße, Kamerawinkel und Überdeckung ab.
+
+Das letzte Farbbild muss pixelgenau mit der direkten Zeichnung übereinstimmen. Bei einfacher Abtastung prüft `--stahl-test` zusätzlich zwei ID-Bilder aus verschiedenen Blickrichtungen und vergleicht 200 Klicks mit den GPU-Kennungen. `--stahl-glatt` verwendet vier Proben pro Pixel. Dabei können sich Kennfarben mischen, daher prüft dieser Lauf das Farbbild. Ein vorhandener leerer Ordner als letztes Argument nimmt die paarweisen PNG-Dateien auf.
+
+Ab 500.000 Stäben in einer vollständigen, ungeschnittenen Übersicht kann WGPU verdeckte Geometrie vor dem Farbpass aussortieren. Die üblichen Grenzen für Achsbreite und Bogenfehler gelten weiterhin. Die Engine überträgt die Achsen in Seiten von höchstens 64 MiB und bildet Hüllquader für jeweils 16 Abschnitte. In der Stahlansicht zeichnet sie zunächst ausgewählte Achsen in ein separates Tiefenbild. Nahe der Außenflächen wählt sie die Achsen dichter als im Inneren. Bei eingeblendetem Beton bilden die tatsächlich gezeichneten Bauteilflächen das Tiefenbild. Dafür ist keine Bestätigung des Einschlusses durch die Anwendung erforderlich. Sie prüft anschließend **alle** Gruppen gegen dieses Bild. Nur wenn vor der gesamten projizierten Hülle an jedem betroffenen Pixel und jeder Probe bereits Geometrie liegt, entfällt die Gruppe im Farbpass. Andernfalls bleiben sämtliche Abschnitte der Gruppe erhalten. Die ursprüngliche Reihenfolge entscheidet bei gleicher Tiefe. Jede Kamerabewegung erzeugt ein neues Tiefenbild.
+
+`Bestand::direkt_zeichnen(true)` erzwingt die Referenzdarstellung. Bei Nahansichten, durchsichtigen Flächen, Schnitt und unzureichenden Gerätelimits verwendet die Engine ebenfalls die direkte Zeichnung. Die Auswahl auf der CPU behält die ursprünglichen IDs. Für die zusätzliche GPU-Geometrie der großen Stahlansicht etwa 432 MiB zuzüglich Tiefenbild und Arbeitspuffern einplanen. In der gemischten Ansicht kommen rund 50 MiB für die tatsächlichen Radien hinzu.
+
+Messbeispiel für 0.2.6 auf einer Radeon 780M mit Vulkan, 1.200 × 750 Pixeln und je 120 Drehbildern nach dem Aufwärmen. Der Schaukasten lief im Cargo-Profil `dev` mit Optimierungsstufe 3 für Anwendung und Bibliothek.
+
+| Ansicht | FPS im Mittel | 95. Perzentil | Langsamstes Bild |
+| --- | ---: | ---: | ---: |
+| Stahl, einfache Abtastung | 59,95 | 17,47 ms | 19,49 ms |
+| Stahl, vierfache Abtastung | 44,32 | 24,54 ms | 31,94 ms |
+| Stahl und 64.000 Betonbauteile ohne bestätigten Einschluss | 39,13 | 28,79 ms | 31,76 ms |
+
+In den beiden Stahltests und der gemeinsamen Ansicht blieb jedes Messbild unter 33⅓ ms. Beim erneuten Wechsel auf Stahl im längeren Gesamttest dauerte eines von 120 Bildern 34,47 ms bei durchschnittlich 59,09 FPS. Die Messung belegt damit keine garantierte Mindestbildrate unter jeder Last. Alle verglichenen GPU-Bilder stimmten pixelgenau mit dem direkten Zeichenweg überein.
+
+#### Feldübergreifende Prüfung
+
+```sh
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features gross -- --kollisionen
+```
+
+`Bestand::pruefen_felder(&felder, frei)` erwartet eine Liste von ID-Listen und den geforderten lichten Abstand in Metern. Jede beteiligte Stabnummer darf nur einmal vorkommen. Alle zu prüfenden Stäbe müssen geladen sein. Die Sichtfilter spielen keine Rolle. Aus den tatsächlichen Achsenstücken samt Radien berechnet die Engine räumliche Feldgrenzen. Sie sortiert die Felder entlang der größten Modellausdehnung und prüft auch weit überstehende oder geschossübergreifende Stäbe. Für die Feinprüfung liegen höchstens zwei Felder gleichzeitig in zerlegter Form vor. Bei mehreren Treffern desselben Paars zählt der kleinste Abstand. Die Ausgabe ist nach beiden IDs sortiert.
+
+Die Lastprobe prüft 20.000 Felder gemeinsam bei null Metern Mindestabstand. Anschließend verlängert sie in jedem der 200 Geschosse ein Längseisen über eine Feldgrenze hinaus. Die Kontrolle verlangt alle ursprünglichen 1.628.000 Paare und genau die 200 erwarteten zusätzlichen Paare anhand ihrer Stabnummern.
+
+Für eine separate Prüfung der Deckung und der Abstände innerhalb einzelner Felder gibt es einen speichersparenden Lauf.
 
 ```sh
 cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features gross -- --felder
@@ -138,7 +175,7 @@ cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example ro
 
 Der Lauf lädt geschossweise, ordnet jeden Stab genau einem der 20.000 Felder zu und prüft je Feld freie Abstände und die angenommene Deckung von 50 mm. Dabei entfallen die inneren Kontaktflächen zwischen Unterzug und Platte. Die Feldgrenzen zählen in dieser Probe als Außenflächen. Damit sind die Ergebnisse Abstandsprüfungen der isolierten Testfelder. Der Lauf erkennt keine Kollisionen zwischen verschiedenen Feldern.
 
-Der GPU-Test misst vier Rotationen. Bild 0 reicht sämtliche Stäbe und Betonbauteile ein, Bild 5 alle Stäbe ohne Beton. Bild 11 misst den geschlossenen Rohbau mit übersprungener Innenbewehrung bei unverändertem Modellbestand und vergleicht das Bild mit der ersten Rotation. Bild 12 misst das Detail nach dem Entladen der übrigen Geschosse. Die Bildraten dieser vier Fälle sind getrennt zu bewerten. Der Test meldet, ob die erste Rotation 30 FPS erreicht. Die Korrektheitsprüfungen laufen auch auf langsameren Geräten. Der ID-Vergleich verwendet einfache Abtastung. Der getrennte Glättungstest zeichnet einen transparenten Ausschnitt des obersten Geschosses mit vierfacher GPU-Kantenglättung.
+Der GPU-Test mit `--gpu-test` misst vier Rotationen. Er vergleicht den geschlossenen und den teilweise freigelegten Rohbau jeweils pixelgenau mit der direkten Zeichnung. Bild 0 reicht sämtliche Stäbe und Betonbauteile ein, Bild 5 alle Stäbe ohne Beton. Bild 11 misst den geschlossenen Rohbau mit übersprungener Innenbewehrung bei unverändertem Modellbestand und vergleicht das Bild mit der ersten Rotation. Bild 12 misst das Detail nach dem Entladen der übrigen Geschosse. Die Bildraten dieser vier Fälle sind getrennt zu bewerten. Der Test meldet, ob die erste Rotation 30 FPS erreicht. Die Korrektheitsprüfungen laufen auch auf langsameren Geräten. Der ID-Vergleich verwendet einfache Abtastung. Der getrennte Glättungstest zeichnet einen transparenten Ausschnitt des obersten Geschosses mit vierfacher GPU-Kantenglättung.
 
 #### Bedienung und Einbau
 
@@ -150,11 +187,11 @@ Der GPU-Test misst vier Rotationen. Bild 0 reicht sämtliche Stäbe und Betonbau
 
 #### Geometrische Vorprüfung
 
-**Prüffeld** untersucht das vordere Feld des obersten geladenen Geschosses. Für die Kollisionen prüft das Beispiel die Stäbe des Felds zusammen mit 40 Bügeln. Für die Deckung ordnet es nur Deckenstäbe und Zulagen der zugehörigen Platte zu. Es verwendet 50 mm als frei gewählten Testwert. Rot zeigt eine Kollision, Violett zu wenig Deckung. Rot hat Vorrang. Ein Klick liefert weiterhin die ursprüngliche Stabnummer.
+**Prüffeld** untersucht im obersten geladenen Geschoss vier benachbarte Felder an der vorderen Ecke gemeinsam auf Kollisionen. Es berücksichtigt dabei auch Bügel und Randeinfassungen. Für die Deckung ordnet es nur die Deckenstäbe und Zulagen des ersten Felds der zugehörigen Platte zu. Es verwendet 50 mm als frei gewählten Testwert. Rot zeigt eine Kollision, Violett zu wenig Deckung. Rot hat Vorrang. Ein Klick liefert weiterhin die ursprüngliche Stabnummer.
 
 `Bestand::pruefen` arbeitet unabhängig von Sichtfiltern auf einer gewählten Gruppe. Nach Sortierung entlang X verwirft der Test getrennte Hüllquader und bestimmt den kleinsten Abstand der verbleibenden Achsensegmente abzüglich ihrer Radien. Für die Deckung berechnet er die Entfernung zum geschlossenen Dreiecksnetz des angegebenen Betonkörpers. Ein Strahltest erkennt außerhalb liegende Achsen. Negative Werte melden eine Durchdringung oder eine außen liegende Achse. Einzelne Ergebnisse lassen sich mit `markieren` hervorheben.
 
-Die Prüfung rechnet mit Kapseln und angenäherten Bogenstücken. Die Enden sind dabei rund. Tangentiale Strahlen, sehr kleine Abstände, offene Hüllen, interne Trennflächen und über mehrere Betonbauteile laufende Stäbe erfordern fachliche Nachprüfung. Für große Projekte räumlich zusammengehörige Gruppen mit überlappenden Randbereichen bilden. Der kurze CPU-Test prüft die Geometrie im beschriebenen Feld und die Kennungen des gesamten Modells. Sie ist kein statischer oder normativer Nachweis.
+Die Prüfung rechnet mit Kapseln und angenäherten Bogenstücken. Die Enden sind dabei rund. Tangentiale Strahlen, sehr kleine Abstände, offene Hüllen, interne Trennflächen und über mehrere Betonbauteile laufende Stäbe erfordern fachliche Nachprüfung. Für große Projekte benachbarte Stäbe in räumlich kompakten Feldern zusammenfassen. Überlappungen der Geometrie erkennt die Prüfung selbst. Die Deckung bleibt an den jeweiligen Betonkörper gebunden. Die geometrische Vorprüfung ist kein statischer oder normativer Nachweis.
 
 ### Gebäudemodelle aus Delft
 

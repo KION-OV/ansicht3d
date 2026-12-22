@@ -1,5 +1,6 @@
 //! Ein Kamerapuffer pro Viewer und unveränderliche Geometrie je Block und Detailstufe.
 use super::*;
+mod fern;
 use crate::gpu::{geometriepuffer, Uniform};
 use bytemuck::{Pod, Zeroable};
 use eframe::{egui_wgpu as bridge, wgpu as w};
@@ -42,6 +43,8 @@ struct Programme {
     layout: w::BindGroupLayout,
     mantel: w::Buffer,
     pass: [w::RenderPipeline; 10],
+    fern: OnceLock<Option<fern::Pipelines>>,
+    count: u32,
 }
 impl Programme {
     fn neu(d: &w::Device, format: w::TextureFormat, count: u32) -> Self {
@@ -53,7 +56,7 @@ impl Programme {
             label: Some("Stabkamera"),
             entries: &[w::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: w::ShaderStages::VERTEX_FRAGMENT,
+                visibility: w::ShaderStages::VERTEX_FRAGMENT | w::ShaderStages::COMPUTE,
                 ty: w::BindingType::Buffer {
                     ty: w::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -150,6 +153,8 @@ impl Programme {
             })
         });
         Self {
+            fern: OnceLock::new(),
+            count,
             layout,
             mantel: geometriepuffer(d, "Einheitszylinder", raster::mantel(), false),
             pass,
@@ -158,11 +163,14 @@ impl Programme {
 }
 #[derive(Default)]
 pub(super) struct Cache {
+    anzahl: Option<usize>,
     stapel: HashMap<u32, Arc<Stapel>>,
+    fern: Option<fern::Satz>,
     kamera: Arc<OnceLock<Kamera>>,
 }
 struct Auftrag {
     uniform: Uniform,
+    fern: Option<Arc<OnceLock<fern::Bild>>>,
     mitte: Punkt,
     format: w::TextureFormat,
     kamera: Arc<OnceLock<Kamera>>,
@@ -184,7 +192,7 @@ impl Cache {
         uniform.keys = [
             wahl.unwrap_or(0),
             u32::from(m.kennfarben),
-            u32::from(m.mit_flaechen()),
+            0,
             u32::from(m.licht),
         ];
         uniform.lo = [-f32::MAX, -f32::MAX, -f32::MAX, 0.];
@@ -205,6 +213,56 @@ impl Cache {
                 uniform.hi[j] = uniform.hi[j].min(grenze)
             }
         }
+        // Der Tiefenvorlauf muss dasselbe Pixelraster wie egui treffen.
+        // Bei angeschnittenen Viewports übernimmt der direkte Zeichenweg.
+        let faktor = maler.ctx().pixels_per_point();
+        let screen = maler.ctx().screen_rect().size();
+        let vp = egui::epaint::ViewportInPixels::from_points(
+            &rect,
+            faktor,
+            [screen.x, screen.y].map(|v| (v * faktor).round() as u32),
+        );
+        // Beim schrittweisen Laden nur die neuen Blöcke übertragen.
+        // Der Sammelpuffer lohnt sich erst bei gleichbleibender Objektzahl.
+        let stabil = self
+            .anzahl
+            .replace(m.anzahl())
+            .is_none_or(|alt| alt == m.anzahl());
+        let voll = stabil
+            && !m.direkt
+            && uniform.lo[3] == 0.
+            && m.einzeln.is_none()
+            && [vp.width_px as usize, vp.height_px as usize] == size;
+        // Solange der komplette Rahmen ins Fenster passt und alle Bögen
+        // schematisch bleiben, genügt bei Kamerabewegungen das neue Uniform.
+        if let Some(s) = &self.fern {
+            if voll
+                && s.daten.get().is_some()
+                && Arc::ptr_eq(&s.stand, &m.stand)
+                && s.size == size
+                && s.radius * c.scale < 0.5
+                && s.fehler * f64::from(c.scale) < 0.5
+                && m.rahmen.iter().all(|&e| {
+                    let p = c.project(e);
+                    p.0 >= 0. && p.1 >= 0. && p.0 <= size[0] as f32 && p.1 <= size[1] as f32
+                })
+            {
+                uniform.keys[2] = s.beton;
+                maler.add(bridge::Callback::new_paint_callback(
+                    rect,
+                    Auftrag {
+                        uniform,
+                        fern: Some(s.daten.clone()),
+                        mitte: m.mitte,
+                        format,
+                        kamera: self.kamera.clone(),
+                        sichtbar: Vec::new(),
+                    },
+                ));
+                return s.anzahl;
+            }
+        }
+        uniform.keys[2] = u32::from(m.mit_flaechen());
         // Identität des unveränderlichen Blocks statt Vergleich aller Stäbe.
         // Ein entfernter oder ersetzter Block gibt seinen Puffer wieder frei.
         self.stapel.retain(|nr, s| {
@@ -245,10 +303,56 @@ impl Cache {
         if !m.glas.is_empty() {
             sichtbar.sort_by_key(|s| s.1 == 4)
         }
+        // Nur vollständige Ansichten mit schematischen Stäben. Eine Änderung
+        // der sichtbaren Teilmenge darf keinen alten Sammelpuffer verwenden.
+        let geeignet = voll
+            && n >= 500_000
+            && sichtbar
+                .iter()
+                .filter(|(_, typ, ..)| *typ == 0)
+                .map(|(.., bereich)| bereich.len())
+                .sum::<usize>()
+                >= 500_000
+            && sichtbar.len() == m.bloecke.len() - m.ausgeblendet.len()
+            && sichtbar.iter().all(|(s, typ, grob, _)| {
+                *typ == 3
+                    || (*typ == 0 && (*grob == 1 || matches!(s.block.inhalt, Inhalt::Gerade(_))))
+            });
+        if self
+            .fern
+            .as_ref()
+            .is_some_and(|s| !Arc::ptr_eq(&s.stand, &m.stand) || s.size != size)
+        {
+            self.fern = None
+        }
+        let fern = geeignet.then(|| {
+            self.fern
+                .get_or_insert_with(|| fern::Satz {
+                    stand: m.stand.clone(),
+                    size,
+                    anzahl: n,
+                    beton: uniform.keys[2],
+                    radius: sichtbar
+                        .iter()
+                        .map(|(s, ..)| s.block.radius)
+                        .fold(0., f32::max),
+                    fehler: sichtbar
+                        .iter()
+                        .map(|(s, ..)| match &s.block.inhalt {
+                            Inhalt::Gebogen(_, f) => *f,
+                            _ => 0.,
+                        })
+                        .fold(0., f64::max),
+                    daten: Default::default(),
+                })
+                .daten
+                .clone()
+        });
         maler.add(bridge::Callback::new_paint_callback(
             rect,
             Auftrag {
                 uniform,
+                fern,
                 mitte: m.mitte,
                 format,
                 kamera: self.kamera.clone(),
@@ -264,7 +368,7 @@ impl bridge::CallbackTrait for Auftrag {
         d: &w::Device,
         queue: &w::Queue,
         _: &bridge::ScreenDescriptor,
-        _: &mut w::CommandEncoder,
+        encoder: &mut w::CommandEncoder,
         r: &mut bridge::CallbackResources,
     ) -> Vec<w::CommandBuffer> {
         if r.get::<Programme>().is_none() {
@@ -290,6 +394,16 @@ impl bridge::CallbackTrait for Auftrag {
             Kamera { daten, bindung }
         });
         queue.write_buffer(&k.daten, 0, bytemuck::bytes_of(&self.uniform));
+        if let Some((f, pipeline)) = self.fern.as_ref().and_then(|f| {
+            let pipeline = p
+                .fern
+                .get_or_init(|| fern::Pipelines::neu(d, &p.layout, self.format, p.count));
+            pipeline.as_ref().map(|pipeline| (f, pipeline))
+        }) {
+            let bild = f.get_or_init(|| fern::Bild::neu(d, pipeline, self));
+            bild.vorbereiten(encoder, pipeline, k);
+            return Vec::new();
+        }
         for (s, _, grob, _) in &self.sichtbar {
             s.puffer[*grob].get_or_init(|| {
                 Daten::laden(d, &s.block, self.mitte, *grob == 1, s.marken.as_deref())
@@ -305,6 +419,10 @@ impl bridge::CallbackTrait for Auftrag {
     ) {
         let p = r.get::<Programme>().unwrap();
         pass.set_bind_group(0, &self.kamera.get().unwrap().bindung, &[]);
+        if let Some(bild) = self.fern.as_ref().and_then(|f| f.get()) {
+            bild.zeichnen(pass, p.fern.get().unwrap().as_ref().unwrap(), &p.pass[3]);
+            return;
+        }
         let mut aktiv = None;
         for (s, typ, grob, bereich) in &self.sichtbar {
             if aktiv != Some(*typ) {
@@ -339,6 +457,20 @@ impl bridge::CallbackTrait for Auftrag {
     }
 }
 
+fn beton_ecken(o: &Bauteil, mitte: Punkt, ecken: &mut Vec<Ecke>) {
+    for &(punkte, [r, g, b]) in &o.dreiecke {
+        let licht = block::helligkeit(punkte);
+        ecken.extend(punkte.map(|q| {
+            let V(x, y, z) = welt(q, mitte);
+            Ecke {
+                punkt: [x, y, z],
+                licht,
+                id: o.id,
+                rgb: u32::from_le_bytes([r, g, b, 255]),
+            }
+        }));
+    }
+}
 impl Daten {
     fn laden(
         d: &w::Device,
@@ -357,15 +489,7 @@ impl Daten {
             let mut ecken = Vec::new();
             grenzen.push(0);
             for o in obj {
-                for &(punkte, farbe) in &o.dreiecke {
-                    let licht = block::helligkeit(punkte);
-                    ecken.extend(punkte.map(|q| Ecke {
-                        punkt: lokal(q),
-                        licht,
-                        id: o.id,
-                        rgb: rgb(farbe, 255),
-                    }));
-                }
+                beton_ecken(o, mitte, &mut ecken);
                 grenzen.push(ecken.len() as u32);
             }
             return Self {

@@ -19,8 +19,22 @@ struct App {
     bild: usize,
     rate: f64,
     referenz: Vec<u8>,
+    vergleich: Option<Vec<u8>>,
     nummer: u32,
     fertig: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+fn vergleichen(a: &[u8], b: &[u8]) {
+    assert_eq!(a.len(), b.len());
+    let diff = a
+        .chunks_exact(3)
+        .zip(b.chunks_exact(3))
+        .filter(|(x, y)| x != y)
+        .count();
+    println!(
+        "Differenz zum direkten Zeichnen {diff} Pixel von {}",
+        a.len() / 3
+    );
+    assert_eq!(diff, 0, "Abweichung im Vergleichsbild");
 }
 impl App {
     fn fertig(&self, ctx: &egui::Context) {
@@ -62,7 +76,8 @@ impl App {
             .count();
         assert!(anzahl > 1000, "Leere GPU-Ausgabe");
         println!("Bild {} · {w} × {h} · belegte Pixel {anzahl}", self.bild);
-        if let Some(dir) = std::env::args_os().nth(2) {
+        let direkt = self.vergleich.take();
+        if let Some(dir) = std::env::args_os().nth(2).filter(|_| direkt.is_none()) {
             let path = std::path::PathBuf::from(dir).join(format!("Rohbau-{}.png", self.bild));
             let mut enc =
                 png::Encoder::new(std::fs::File::create_new(path).unwrap(), w as u32, h as u32);
@@ -70,6 +85,68 @@ impl App {
             let mut writer = enc.write_header().unwrap();
             writer.write_image_data(&rgb).unwrap();
             writer.finish().unwrap();
+        }
+        // Geschlossenen und teilweise freigelegten Rohbau bei derselben
+        // Kameraposition einmal ohne den Tiefenvorlauf zeichnen.
+        if self.bild <= 1 && !self.glatt {
+            if let Some(original) = direkt {
+                vergleichen(&original, &rgb);
+                self.m.direkt_zeichnen(false);
+            } else {
+                self.vergleich = Some(rgb);
+                self.m.direkt_zeichnen(true);
+                self.frame = 0;
+                return;
+            }
+        }
+        if self.bild >= 13 {
+            if self.bild == 15 {
+                let c = self.m.kamera(self.v.blick, [w, h]);
+                let punkte: Vec<_> = rgb
+                    .chunks_exact(3)
+                    .enumerate()
+                    .filter(|(_, p)| p[2] < 160)
+                    .collect();
+                assert!(punkte.len() > 1000);
+                let mut treffer = 0;
+                for j in 0..200 {
+                    let (i, p) = punkte[j * punkte.len() / 200];
+                    let id = u32::from_le_bytes([p[0], p[1], p[2], 0]);
+                    if self
+                        .m
+                        .auswahl(&c, [w, h], [i % w, i / w], None)
+                        .is_some_and(|t| t.id == id)
+                    {
+                        treffer += 1;
+                    }
+                }
+                println!("Stahl · {treffer}/200 Klicks mit passender GPU-Kennung");
+                assert!(treffer >= 198);
+            }
+            if self.bild % 2 == 1 {
+                self.referenz = rgb;
+                self.m.direkt_zeichnen(true);
+            } else {
+                vergleichen(&self.referenz, &rgb);
+                if self.bild == 18 || self.glatt {
+                    println!("Stahl · {}/{:.2} FPS", STAHL * ETAGEN, self.rate);
+                    assert!(
+                        self.rate >= 30. && self.intervalle[119] <= 1000. / 30.,
+                        "Ziel verfehlt"
+                    );
+                    self.fertig(ctx);
+                    return;
+                }
+                self.m.direkt_zeichnen(false);
+                self.m.kennfarben(true);
+                if self.bild == 16 {
+                    // Noch einmal mit Blick parallel zu den Feldachsen.
+                    self.v.blick.yaw = 0.;
+                }
+            }
+            self.bild += 1;
+            self.frame = 0;
+            return;
         }
         if self.bild == 0 {
             self.referenz = rgb.clone()
@@ -212,7 +289,7 @@ impl App {
         // Warteschlange keine bloß vorbereiteten Frames als fertige Bilder.
         let _ = self.geraet.as_ref().unwrap().poll(wgpu::Maintain::Wait);
         let jetzt = Instant::now();
-        let messen = matches!(self.bild, 0 | 5 | 11 | 12);
+        let messen = self.vergleich.is_none() && matches!(self.bild, 0 | 5 | 11 | 12 | 13);
         if messen {
             if self.frame == 0 && self.bild == 0 {
                 println!(
@@ -231,7 +308,7 @@ impl App {
             if self.frame == 140 {
                 self.intervalle.sort_by(f64::total_cmp);
                 let rate = 120000. / self.intervalle.iter().sum::<f64>();
-                if self.bild == 0 {
+                if self.bild == 0 || self.bild == 13 {
                     self.rate = rate
                 }
                 println!(
@@ -242,6 +319,14 @@ impl App {
                 println!(
                     "120 Frames · {:.2} FPS · Median {:.2} ms · P95 {:.2} ms",
                     rate, self.intervalle[60], self.intervalle[113]
+                );
+                println!(
+                    "Maximum {:.2} ms · {} von 120 Bildern über 33⅓ ms",
+                    self.intervalle[119],
+                    self.intervalle
+                        .iter()
+                        .filter(|&&ms| ms > 1000. / 30.)
+                        .count()
                 );
             }
         }
@@ -266,7 +351,9 @@ impl eframe::App for App {
                     let z = g as f64 * HOEHE;
                     self.fenster = [[0.02, 0.01, z - 0.65], [2.25, 1.3, z + 0.29]];
                 }
-                if self.glatt && self.test {
+                if self.bild == 13 {
+                    ansicht(&mut self.m, &mut self.v, Ansicht::Stahl)
+                } else if self.glatt && self.test {
                     self.glas()
                 }
             }
@@ -417,7 +504,7 @@ impl eframe::App for App {
                     if self.bild == 11 {
                         assert_eq!(a.instanzen, (320 * ETAGEN) as usize)
                     }
-                    if self.laden.is_none() && matches!(self.bild, 0 | 5) {
+                    if self.laden.is_none() && matches!(self.bild, 0 | 5 | 13..=18) {
                         let pro = if self.bild == 0 { ETAGE } else { STAHL };
                         assert_eq!(a.instanzen, (pro * ETAGEN) as usize);
                     }
@@ -428,7 +515,15 @@ impl eframe::App for App {
 pub(super) fn start(test: bool) -> Result<(), Box<dyn std::error::Error>> {
     let fertig = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let ende = fertig.clone();
-    let glatt = !test || std::env::args().nth(1).as_deref() == Some("--glatt-test");
+    let stahl = matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--stahl-test" | "--stahl-glatt")
+    );
+    let glatt = !test
+        || matches!(
+            std::env::args().nth(1).as_deref(),
+            Some("--glatt-test" | "--stahl-glatt")
+        );
     let start = if glatt {
         ansicht3d::nativ::geglaettet
     } else {
@@ -462,7 +557,7 @@ pub(super) fn start(test: bool) -> Result<(), Box<dyn std::error::Error>> {
                 fenster: [[0.02, 0.01, Z - 0.65], [2.25, 1.3, Z + 0.29]],
                 meldung: String::new(),
                 v: Default::default(),
-                laden: Some(if glatt && test {
+                laden: Some(if glatt && test && !stahl {
                     Ladung::starten(nummern().filter(|n| n / 100 == ETAGEN - 1).map(block))
                 } else {
                     laden()
@@ -473,9 +568,16 @@ pub(super) fn start(test: bool) -> Result<(), Box<dyn std::error::Error>> {
                 start: Instant::now(),
                 alt: Instant::now(),
                 intervalle: vec![],
-                bild: if glatt && test { 9 } else { 0 },
+                bild: if stahl {
+                    13
+                } else if glatt && test {
+                    9
+                } else {
+                    0
+                },
                 rate: 0.,
                 referenz: Vec::new(),
+                vergleich: None,
                 nummer: OBEN + GERADE + 5,
                 fertig: ende,
             }))

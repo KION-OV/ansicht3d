@@ -30,6 +30,9 @@ fn farbe(rgb:u32,id:u32,l:f32)->vec3f {
 // Vier Eckpunkte als Dreiecksstreifen, ohne Alpha-Fransen oder Tiefenversatz.
 @vertex
 fn achse(s:Stab,@builtin(vertex_index) i:u32)->Fragment {
+    return band(s,i);
+}
+fn band(s:Stab,i:u32)->Fragment{
     let a=proj(s.a);
     let b=proj(s.b);
     let schritt=vec2f(cam.pixel.x,-cam.pixel.y);

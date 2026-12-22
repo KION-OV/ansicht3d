@@ -100,6 +100,7 @@ fn enthalten(p: Punkt, o: &Bauteil) -> bool {
 }
 struct Teil {
     stab: Stab,
+    zweites: bool,
     min: Punkt,
     max: Punkt,
 }
@@ -130,21 +131,7 @@ impl Bestand {
                 continue;
             }
             let start = teile.len();
-            let mut add = |s: Stab| {
-                let [a, b] = s.achse;
-                let r = f64::from(s.radius);
-                teile.push(Teil {
-                    stab: s,
-                    min: std::array::from_fn(|j| a[j].min(b[j]) - r),
-                    max: std::array::from_fn(|j| a[j].max(b[j]) + r),
-                });
-            };
-            let &(nr, i) = self.objekt.get(&id).ok_or("Stab fehlt.")?;
-            match &self.bloecke[&nr].inhalt {
-                Inhalt::Gerade(s) => add(s[i]),
-                Inhalt::Gebogen(k, _) => k[i].teile(false, |s, _| add(s)),
-                _ => return Err("Eine Stabnummer verweist auf ein Bauteil.".into()),
-            }
+            self.zerlegen(id, false, None, &mut teile)?;
             if let Some((o, soll)) = koerper {
                 let mut d = f64::INFINITY;
                 for t in &teile[start..] {
@@ -166,37 +153,7 @@ impl Bestand {
                 }
             }
         }
-        // Entlang X auskehren, Y und Z vor dem exakten Segmenttest ausschließen.
-        teile.sort_unstable_by(|a, b| a.min[0].total_cmp(&b.min[0]));
-        let mut paare = BTreeMap::new();
-        for (i, a) in teile.iter().enumerate() {
-            for b in &teile[i + 1..] {
-                if b.min[0] > a.max[0] + frei {
-                    break;
-                }
-                if a.stab.id == b.stab.id
-                    || (1..3).any(|j| a.min[j] > b.max[j] + frei || b.min[j] > a.max[j] + frei)
-                {
-                    continue;
-                }
-                let d = abstand2(a.stab.achse, b.stab.achse)
-                    - f64::from(a.stab.radius)
-                    - f64::from(b.stab.radius);
-                if d + 1e-9 < frei {
-                    let (u, v) = (a.stab.id, b.stab.id);
-                    let alt = paare.entry((u.min(v), u.max(v))).or_insert(d);
-                    *alt = alt.min(d);
-                }
-            }
-        }
-        aus.kollisionen = paare
-            .into_iter()
-            .map(|((stab, gegenueber), abstand)| Befund {
-                stab,
-                gegenueber,
-                abstand,
-            })
-            .collect();
+        paare(&mut teile, frei, false, &mut aus.kollisionen);
         Ok(aus)
     }
     /// Färbt Deckungsfehler violett und Kollisionen rot. Ein leerer Bericht
@@ -217,5 +174,166 @@ impl Bestand {
             }
         }
         self.stand = Arc::new(());
+    }
+}
+
+// Die Hülle enthält alle geprüften Kapseln samt Radius, auch die Bögen.
+struct Feld<'a> {
+    ids: &'a [u32],
+    min: Punkt,
+    max: Punkt,
+}
+impl Feld<'_> {
+    fn trifft(&self, min: Punkt, max: Punkt, frei: f64) -> bool {
+        (0..3).all(|j| min[j] <= self.max[j] + frei && self.min[j] <= max[j] + frei)
+    }
+}
+fn paare(teile: &mut [Teil], frei: f64, nur_zwischen: bool, ergebnis: &mut Vec<Befund>) {
+    // Entlang X auskehren, Y und Z vor dem exakten Segmenttest ausschließen.
+    teile.sort_unstable_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+    let mut paare = BTreeMap::new();
+    for (i, a) in teile.iter().enumerate() {
+        for b in &teile[i + 1..] {
+            if b.min[0] > a.max[0] + frei {
+                break;
+            }
+            if (nur_zwischen && a.zweites == b.zweites)
+                || a.stab.id == b.stab.id
+                || (1..3).any(|j| a.min[j] > b.max[j] + frei || b.min[j] > a.max[j] + frei)
+            {
+                continue;
+            }
+            let d = abstand2(a.stab.achse, b.stab.achse)
+                - f64::from(a.stab.radius)
+                - f64::from(b.stab.radius);
+            if d + 1e-9 < frei {
+                let (u, v) = (a.stab.id, b.stab.id);
+                let alt = paare.entry((u.min(v), u.max(v))).or_insert(d);
+                *alt = alt.min(d);
+            }
+        }
+    }
+    ergebnis.extend(
+        paare
+            .into_iter()
+            .map(|((stab, gegenueber), abstand)| Befund {
+                stab,
+                gegenueber,
+                abstand,
+            }),
+    );
+}
+impl Bestand {
+    fn zerlegen(
+        &self,
+        id: u32,
+        zweites: bool,
+        filter: Option<(&Feld<'_>, f64)>,
+        teile: &mut Vec<Teil>,
+    ) -> Result<(), String> {
+        let mut add = |s: Stab| {
+            let [a, b] = s.achse;
+            let r = f64::from(s.radius);
+            let t = Teil {
+                stab: s,
+                zweites,
+                min: std::array::from_fn(|j| a[j].min(b[j]) - r),
+                max: std::array::from_fn(|j| a[j].max(b[j]) + r),
+            };
+            if filter.is_none_or(|(k, frei)| k.trifft(t.min, t.max, frei)) {
+                teile.push(t)
+            }
+        };
+        let &(nr, i) = self.objekt.get(&id).ok_or("Stab fehlt.")?;
+        match &self.bloecke[&nr].inhalt {
+            Inhalt::Gerade(s) => add(s[i]),
+            Inhalt::Gebogen(k, _) => k[i].teile(false, |s, _| add(s)),
+            _ => return Err("Eine Stabnummer verweist auf ein Bauteil.".into()),
+        }
+
+        Ok(())
+    }
+    /// Prüft Kollisionen innerhalb und zwischen allen angegebenen Feldern.
+    /// Jede Stab-ID muss genau einem Feld gehören. Die räumliche Zuordnung
+    /// folgt der Geometrie, unabhängig von Feldnummern und Sichtfiltern.
+    /// `frei` ist der geforderte lichte Abstand in Metern. Die Ausgabe enthält
+    /// jedes verletzende Paar einmal in ID-Reihenfolge. Für Deckung weiterhin
+    /// [`Self::pruefen`] mit dem zugeordneten Betonkörper verwenden.
+    ///
+    /// Der Test benötigt die beteiligten Blöcke im Bestand. Er hält die
+    /// detaillierten Achsenstücke von höchstens zwei Feldern gleichzeitig
+    /// und verwendet dieselbe Kapselnäherung wie [`Self::pruefen`].
+    pub fn pruefen_felder(&self, gruppen: &[Vec<u32>], frei: f64) -> Result<Pruefbericht, String> {
+        if !frei.is_finite() || frei < 0. {
+            return Err("Ungültiger Abstand.".into());
+        }
+        let mut ids: Vec<_> = gruppen.iter().flatten().copied().collect();
+        ids.sort_unstable();
+        if ids.windows(2).any(|p| p[0] == p[1]) {
+            return Err("Eine Stabnummer ist mehrfach zugeordnet.".into());
+        }
+        drop(ids);
+        let mut felder = Vec::new();
+        let mut aus = Pruefbericht::default();
+        let mut teile = Vec::new();
+        for gruppe in gruppen.iter().filter(|v| !v.is_empty()) {
+            let mut f = Feld {
+                ids: gruppe,
+                min: [f64::INFINITY; 3],
+                max: [f64::NEG_INFINITY; 3],
+            };
+            teile.clear();
+            for &id in gruppe {
+                self.zerlegen(id, false, None, &mut teile)?
+            }
+            for t in &teile {
+                for j in 0..3 {
+                    f.min[j] = f.min[j].min(t.min[j]);
+                    f.max[j] = f.max[j].max(t.max[j]);
+                }
+            }
+            paare(&mut teile, frei, false, &mut aus.kollisionen);
+            felder.push(f);
+        }
+        // Entlang der größten Gesamtausdehnung sortieren. Das Ende eines
+        // Felds begrenzt die Suche auch dann, wenn es viele andere überspannt.
+        let achse = (0..3)
+            .max_by_key(|&j| {
+                let lo = felder
+                    .iter()
+                    .map(|f| f.min[j])
+                    .fold(f64::INFINITY, f64::min);
+                let hi = felder
+                    .iter()
+                    .map(|f| f.max[j])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                (hi - lo).to_bits()
+            })
+            .unwrap();
+        felder.sort_unstable_by(|a, b| a.min[achse].total_cmp(&b.min[achse]));
+        for (i, a) in felder.iter().enumerate() {
+            for b in &felder[i + 1..] {
+                if b.min[achse] > a.max[achse] + frei {
+                    break;
+                }
+                if !a.trifft(b.min, b.max, frei) {
+                    continue;
+                }
+                teile.clear();
+                for &id in a.ids {
+                    self.zerlegen(id, false, Some((b, frei)), &mut teile)?
+                }
+                if teile.is_empty() {
+                    continue;
+                }
+                for &id in b.ids {
+                    self.zerlegen(id, true, Some((a, frei)), &mut teile)?
+                }
+                paare(&mut teile, frei, true, &mut aus.kollisionen);
+            }
+        }
+        aus.kollisionen
+            .sort_unstable_by_key(|b| (b.stab, b.gegenueber));
+        Ok(aus)
     }
 }
