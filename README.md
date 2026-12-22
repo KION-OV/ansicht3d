@@ -1,16 +1,34 @@
 # KIONOV Ansicht 3D
 
-`kionov-ansicht3d` 0.2.1 ist der in [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d) gepflegte gemeinsame Viewer für native egui-Anwendungen. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
+`kionov-ansicht3d` 0.2.2 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
 
 Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KIONOV.plan**, Stand `e37726a`, `Plan-Rust/src/raum.rs` und `Plan-Rust/src/raum/` zurück. Die Fassung aus **KIONOV.struct**, `module/ansicht3d`, ergänzt freie Flächen, Profile, Linien, Punkte, die Trefferprüfung und `kionov.ansicht3d/1`. Die [AGPL-3.0-Lizenz](LICENSE) und die Herkunftsangaben der Quelldateien gehören zur Übernahme. Die synthetische [Fassadenszene](tests/Pruefszene.json) stammt aus der gemeinsamen Koordination vom 21.12.2026.
 
 ## Einbau
 
-Die führende Fassung liegt im privaten Repository [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d). Jede Anwendung baut ihre geprüfte Version direkt aus `module/ansicht3d`. So bleiben ältere Projekte reproduzierbar. Zum Bauen genügen der jeweilige Quellbaum und die in seiner Cargo-Sperrdatei genannten, lokal verfügbaren Abhängigkeiten. Die Aktualisierung erfolgt bewusst im Entwicklungszweig des Produkts.
+Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die neue lokale 0.2.2 und zeigt zusätzlich das gerenderte Bild.
+
+### Direkt aus Git
+
+Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.2 erhalten.
 
 ```toml
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.1", features = ["nativ", "plan"] }
+ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/ansicht3d", rev = "4c57991fc8890b500623164158bff3f43ffac40d", version = "=0.2.1", default-features = false }
+egui = { version = "=0.31.1", default-features = false }
+```
+
+Für **0.2.2** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
+
+Nach der Änderung in der Anwendung einmal `cargo fetch` mit Netzzugang ausführen, die erzeugte `Cargo.lock` prüfen und im Anwendungsprojekt mitführen. Danach baut `cargo build --locked --offline` aus dem lokalen Cargo-Bestand. Ein frischer Rechner benötigt vorab auch die externen Crates und bei Git-Bezug den Git-Stand im Cargo-Cache.
+
+### Lokal und offline
+
+Für die versionierte Übernahme ins Anwendungsprojekt gilt folgender Eintrag. Nur die benötigten Features zuschalten. Der Standardumfang genügt für CPU-Ausgabe und egui.
+
+```toml
+[dependencies]
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.2" }
 ```
 
 | Merkmal | Einsatz |
@@ -22,16 +40,51 @@ ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version =
 
 Nutze pro gleichzeitig sichtbarer Zeichenfläche einen eigenen `Viewer`. Das Fachmodell und die Kamera bleiben zwischen Bildern erhalten. Mit `KIONOV_3D_DIAGNOSE=1` meldet der native Start den verwendeten Grafikadapter oder den CPU-Modus in der lokalen Fehlerausgabe.
 
+### Erste Bilder und Bedienung
+
+Aus dem vollständigen Repository mit aktuellem stabilem Rust und bereits geladenen Abhängigkeiten ausführen. Für die PNG-Datei einen freien Dateinamen wählen.
+
+```sh
+cargo run --locked --offline --example dreieck
+cargo run --locked --offline --example projektion
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml -- --pruefen Schaukasten/formen.png
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --features fenster -- --fenster
+```
+
+Das erste Beispiel wählt das Zentrum eines Dreiecks aus. Das zweite projiziert einen Weltpunkt und prüft die Rückrechnung. Die Anwendung **Schaukasten** hat ein eigenes Manifest, eine eigene Sperrdatei und einen eigenen Workspace. Sie gehört nur zum zentralen Repository. Die installierte Bibliothek enthält beide Cargo-Beispiele.
+
+Der Prüflauf zeichnet Würfel, Zylinder und Pyramide auf einem Sockel. Er prüft für jedes Objekt die Zahl sichtbarer Pixel, klickt über egui auf zwei Deckflächen, misst 3,0000 m und prüft Schnitt, Ebenenwechsel und veraltete Treffer. Bei Erfolg schreibt er eine PNG-Datei mit 960 × 640 Pixeln. Er benötigt weder Bildschirm noch Grafiktreiber. Für das Fenster wählt `--fenster` bevorzugt WGPU. `--glow` erzwingt CPU-Rasterung mit OpenGL-Fenster.
+
+Im Fenster mit links drehen, mit rechts, mittlerer Taste oder Umschalt und Ziehen verschieben. Das Mausrad zoomt um den Zeiger. Doppelklick passt die Szene bei gleicher Richtung ein. Für die Messprobe **XY** und **Messen** wählen und die Mittelpunkte von Würfel und Zylinder anklicken. Die beiden Deckflächen liegen bei Z = 1,5 m. Ein Schnitt entlang Z bei −0,1 m zeigt auf der kleineren Seite nur noch den Sockel. **Gegenseite** kehrt die Auswahl des Halbraums um. Unter **Schnitt → Aus** erscheint wieder die ganze Geometrie.
+
+### Vom Weltpunkt zum Treffer
+
+1. Die orthografische Kamera verwendet Radiant. Bei `yaw = pitch = 0` sieht man aus −Y auf XZ. Bei `yaw = 0` und `pitch = π/2` sieht man von oben auf XY. Die Kamera passt die projizierte Hülle mit 15 % Platzreserve ein. Zoom ist ein Faktor, Verschiebung ein Anteil der jeweiligen Bildseite.
+2. `Camera::project` liefert X nach rechts und Y nach unten in Rasterpixeln. Die dritte Komponente ist das Skalarprodukt des lokalen Orts mit der Richtung zum Auge in Metern. Größere Werte liegen näher. Die CPU füllt halboffene Zeilenintervalle an Pixelzentren und interpoliert die Tiefe auf jeder Fläche linear. Die ID 0 und die Tiefe −∞ kennzeichnen den leeren Hintergrund. Nummer 1 bezeichnet den ersten Eintrag der sichtbaren Objekttabelle.
+3. `Modell::rendern` liefert ein `CpuBild` mit einer Probe je Ausgabepixel. `farben()` enthält RGB8 zeilenweise ab links oben. `pixel([x,y])` fragt den Rasterbesitzer ab. `auswahl([x,y])` prüft die Geometrie am Pixelzentrum. Beide leihen die Kennung vom selben Modell. Für eine Ausgabe den Quellstand vorher prüfen. Die Auflösung ist je Seite auf 4096 begrenzt. Die Rasterpuffer benötigen beim Aufbau rund zwölf Bytes pro Pixel zuzüglich Geometrie und optionalem Trefferindex.
+4. Bei egui erwartet `Bild::hit` die lokale Position im Ausgabebild. `treffer::Index::punkt` erwartet dagegen `(zeiger - rechteck.min) * bild.ss as f32`. Der Index verwirft nicht getroffene Hüllquader und interpoliert den Weltpunkt aus den baryzentrischen Gewichten des Dreiecks. Linien und Punkte besitzen einen Fangradius und einen kleinen Tiefenvorsprung. An Kanten kann die Auswahl vom Raster abweichen. Eine transparente Gruppe schreibt keine Tiefe und lässt die Auswahl durch.
+5. `Some((0, 2.0, false))` erhält X ≤ 2 m. Die CPU schneidet die Dreieckskanten linear am Vorzeichenwechsel und rastert das verbleibende Polygon. Es entstehen keine Deckflächen am Schnitt. Der dritte Messklick beginnt eine neue Strecke. Gemessen wird zwischen Geometrietreffern, ohne automatischen Fang an Flächenmittelpunkten.
+
+### Grenzen der Adapter
+
+WGPU zeichnet in einen `Depth32Float`-Puffer mit `LessEqual`. Die Kamerazeile bildet die Tiefe über `0,5 − 0,48 × Tiefe / max(Radius, 1 m)` ab. Der Shader verwirft Fragmente außerhalb des Schnitts. Kanten, Linienstärken, Rundung und Transparenz können gegenüber der CPU abweichen. Die GPU liefert keine CPU-Puffer für IDs oder Tiefe. Die geometrische Auswahl läuft in beiden Fällen auf der CPU. Bei eigenem eframe-Start 32 Bit Tiefe und kein Multisampling einstellen. Der native Start kann nur bei einem WGPU-Startfehler vor Aufruf des App-Konstruktors und mit `run_and_return` auf Glow wechseln. Geräteverlust während des Betriebs behandelt die Anwendung.
+
+Das Feature `plan` wertet einen bereits gelesenen Ausschnitt aus. Es bringt weder Dateiverwaltung noch einen vollständigen CAD-Kern mit. Der Standardumfang benötigt weiterhin egui als Rust-Abhängigkeit. Für Text im eigenen Fenster Schriften bereitstellen, etwa über das Feature `default_fonts` von eframe.
+
+### Installierte Versionen prüfen
+
+Die 13 bisherigen Anwendungen können bei ihrem geprüften Paket bleiben. Für unterschiedliche Stände vergleicht [versionsbindung.py](https://github.com/KION-OV/ansicht3d/blob/main/Werkzeuge/versionsbindung.py) im öffentlichen Hauptzweig jede installierte Kopie mit dem vollständigen Commit aus ihrer `module/ansicht3d.json`. Dafür muss der Verlauf von `origin/main` die betreffenden Commits enthalten. Der Vergleich läuft anschließend offline. Bei direktem Git-Bezug zeigt `cargo tree --locked --offline` die Revision aus der Sperrdatei.
+
 ### Eine Version übernehmen
 
 Im zentralen Repository den geprüften Commit auschecken. Python ab 3.11 genügt für das Werkzeug. Als Ziel jeweils den Ordner mit der Cargo.toml der Anwendung angeben. Im PLAN-Repository ist das `Plan-Rust`, in BUILDINGPHYSICS `Buildingphysics-Rust`.
 
 ```powershell
 python -B Werkzeuge/uebernehmen.py --check
-python -B Werkzeuge/uebernehmen.py --installieren "C:\Projekte\KIONOV-view"
-cargo tree --offline --depth 1 --manifest-path "C:\Projekte\KIONOV-view\Cargo.toml"
-python -B Werkzeuge/uebernehmen.py --check "C:\Projekte\KIONOV-view"
-cargo test --locked --offline --manifest-path "C:\Projekte\KIONOV-view\Cargo.toml"
+python -B Werkzeuge/uebernehmen.py --installieren ../anwendung
+cargo tree --offline --depth 1 --manifest-path ../anwendung/Cargo.toml
+python -B Werkzeuge/uebernehmen.py --check ../anwendung
+cargo test --locked --offline --manifest-path ../anwendung/Cargo.toml
 ```
 
 `module/ansicht3d.json` hält Paket, Version, Commit, Pfad, Merkmale und SHA-256 der Prüfliste fest. Das Werkzeug vergleicht alle Dateien und den Cargo-Eintrag, erkennt Zusatzdateien und lehnt veränderte Kopien sowie Verzeichnisverweise ab. Beim Wechsel der Version werden Paket und Versionsbindung gemeinsam ausgetauscht. Weitere Sperrdateien wie `Linux/Cargo.lock` im Fachprojekt aktualisieren. Im Produkt anschließend die Änderungen prüfen und mit seinen Tests sichern.
@@ -53,26 +106,29 @@ Das Vergleichsmodell umfasst unter anderem Wände mit Öffnungen, Platten, Däch
 Erzeuge eine `Ansicht` beim Modellwechsel und bewahre sie im jeweiligen Fenster auf. Der Aufruf `zeigen` zeichnet die vorhandenen Ebenen, die Kamerawerkzeuge und das Modell. Die Rechte prüft das Fachprogramm vor der Anzeige.
 
 ```rust
-use kionov_ansicht3d::{Ansicht, Kennung, Paket, Stand};
+use ansicht3d::{Ansicht, Kennung, Paket, Stand};
 use std::collections::BTreeMap;
 
-fn laden(paket: Paket, erwartet: &BTreeMap<String, Stand>) -> Result<Ansicht, String> {
+pub fn laden(paket: Paket, erwartet: &BTreeMap<String, Stand>) -> Result<Ansicht, String> {
     Ansicht::neu(paket, erwartet)
 }
 
-fn zeichnen(
+pub fn zeichnen(
     ui: &mut egui::Ui,
     ansicht: &mut Ansicht,
     erwartet: &BTreeMap<String, Stand>,
 ) -> Result<Option<Kennung>, String> {
-    let a = ansicht.zeigen(ui, erwartet, egui::vec2(ui.available_width(), 420.))?;
-    if let Some(t) = a.treffer {
-        let objekt = ansicht.aufloesen(&t, erwartet)?;
+    let groesse = egui::vec2(ui.available_width(), 420.);
+    let aktion = ansicht.zeigen(ui, erwartet, groesse)?;
+    if let Some(treffer) = aktion.treffer {
+        let objekt = ansicht.aufloesen(&treffer, erwartet)?;
         return Ok(Some(objekt.clone()));
     }
     Ok(None)
 }
 ```
+
+Genau diesen [Code für die Einbindung](https://github.com/KION-OV/ansicht3d/blob/main/Messplatz/src/einbau.rs) verwendet der Messplatz. Er prüft, dass egui das Modell als Textur erhält und dass die alte Ansicht nach einer Änderung der Revision keine Auswahl mehr zulässt.
 
 Beim ersten Öffnen einer schmalen Szene richtet der Viewer die Kamera so aus, dass ein einzelner Träger oder eine Wand nicht nur als Kante erscheint. Die Funktion `Blick::startwinkel` erhält bereits gesetzte Blickwinkel. `Blick::breitseite` richtet die Kamera bei Bedarf senkrecht zur horizontalen Hauptachse aus. Beide berücksichtigen die Y-Konvention der Szene.
 
@@ -101,6 +157,10 @@ PLAN und die native Bauphysik verwenden im abgeglichenen Stand egui 0.31.1. Die 
 ## Prüfung
 
 ```powershell
+cargo fmt --all --check
+cargo fmt --manifest-path Schaukasten/Cargo.toml --check
+cargo doc --locked --offline --all-features --no-deps
+python -B -m unittest discover -s Werkzeuge
 cargo test --locked --offline --no-default-features
 cargo test --locked --offline --features plan
 cargo test --locked --offline --all-features

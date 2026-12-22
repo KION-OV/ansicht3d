@@ -1,0 +1,16 @@
+[package]
+name = "schaukasten"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[features]
+fenster = ["ansicht3d/nativ", "dep:eframe"]
+
+[dependencies]
+ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.2" }
+png = "=0.18.1"
+eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts"], optional = true }

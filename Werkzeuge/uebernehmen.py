@@ -45,8 +45,12 @@ def inhalt(root: Path, quelle=False) -> dict[str, bytes]:
     """Dateiliste immer selbst ermitteln. Kein Pfad wird aus der Prüfliste geöffnet."""
     ergebnis = {}
     direkt(root)
+    # Bis 0.2.1 gehörten keine Cargo-Beispiele zum installierten Paket.
+    ordner = ["src", "tests"]
+    if quelle or os.path.lexists(root / "examples"):
+        ordner.append("examples")
     if not quelle:
-        pruefe({p.name for p in root.iterdir()} == {*WURZEL, LISTE, "src", "tests"},
+        pruefe({p.name for p in root.iterdir()} == {*WURZEL, LISTE, *ordner},
                f"Zusätzliche oder fehlende Paketdateien · {root}")
     def datei(p: Path):
         name = p.relative_to(root).as_posix()
@@ -62,7 +66,7 @@ def inhalt(root: Path, quelle=False) -> dict[str, bytes]:
                 datei(q)
     for n in WURZEL:
         datei(root / n)
-    for n in ("src", "tests"):
+    for n in ordner:
         baum(root / n)
     pruefe(len(ergebnis) == len({n.casefold() for n in ergebnis}), "Mehrdeutige Pfade")
     return ergebnis
@@ -91,10 +95,10 @@ def stand():
     dateien, version = paket(QUELLE, True)
     pruefe(Path(git("rev-parse", "--show-toplevel")).resolve() == QUELLE, "Kein Kernel-Repository")
     pruefe(not git("status", "--porcelain", "--untracked-files=all", "--",
-                   *WURZEL, LISTE, "src", "tests"), "Paketänderungen zuerst prüfen und committen")
+                   *WURZEL, LISTE, "src", "tests", "examples"), "Paketänderungen zuerst prüfen und committen")
     commit = git("rev-parse", "HEAD")
     erfasst = set(git("ls-tree", "-r", "--name-only", commit, "--",
-                      *WURZEL, LISTE, "src", "tests").splitlines())
+                      *WURZEL, LISTE, "src", "tests", "examples").splitlines())
     pruefe(erfasst == dateien.keys(), "Nicht alle Paketdateien gehören zum Commit")
     belegt = subprocess.check_output(["git", "-C", str(QUELLE), "show", f"{commit}:{LISTE}"])
     pruefe(belegt == dateien[LISTE], "Die Prüfliste gehört nicht zum gewählten Commit")
@@ -208,6 +212,7 @@ def main():
     modus = parser.add_mutually_exclusive_group(required=True)
     modus.add_argument("--pruefliste", action="store_true", help="Prüfliste im zentralen Repository erzeugen")
     modus.add_argument("--installieren", action="store_true", help="Paket und Herkunft im Ziel aktualisieren")
+    modus.add_argument("--cargo", action="store_true", help="Git-Abhängigkeit für den geprüften Commit ausgeben")
     modus.add_argument("--check", action="store_true", help="Alle Dateien und Versionsbindungen vergleichen")
     parser.add_argument("ziele", nargs="*", type=Path, help="Fachprojekt mit Cargo.toml")
     opt = parser.parse_args()
@@ -218,6 +223,11 @@ def main():
         direkt(QUELLE / LISTE).write_bytes(liste(daten))
         return 0
     quelle = stand()
+    if opt.cargo:
+        pruefe(not opt.ziele, "Die Ausgabe der Cargo-Zeile braucht kein Ziel")
+        print(f'ansicht3d = {{ package = "{CRATE}", git = "{REPO}", '
+              f'rev = "{quelle[2]}", version = "={quelle[1]}" }}')
+        return 0
     pruefe(opt.ziele or opt.check, "Mindestens ein Ziel angeben")
     print(f"{CRATE} · {quelle[1]} · {quelle[2]}")
     fehler = 0

@@ -77,8 +77,8 @@ fn line(v:Item, @builtin(vertex_index) i:u32) -> Draw {
     let extra = (end*2.0-1.0)*(radius+0.65);
     let across = side*(radius+0.65);
     let xy = mix(a.xy,b.xy,end) + (ortho*across+dir*extra)*cam.pixels.xy;
-    // The antialias fringe extends past each endpoint. Extrapolate depth
-    // over the same distance, or half of a sloping coplanar edge disappears.
+    // Der geglättete Rand reicht über die Endpunkte hinaus. Die Tiefe
+    // über denselben Weg fortsetzen, sonst verschwinden geneigte Kanten.
     let t = end + select(0.0,extra/max(len,1e-6),len>1.0);
     let offset = clamp(length(cam.depth.xyz) * 0.95 / max(cam.pixels.z,0.00001),0.000008,0.0015);
     let clip = vec4f(xy,clamp(mix(a.z,b.z,t)-offset,0.0,1.0),1.0);

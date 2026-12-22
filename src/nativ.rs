@@ -8,6 +8,9 @@ use std::rc::Rc;
 /// Nutzt dieselbe Tiefenauflösung wie PLAN. Falls bereits die Einrichtung
 /// von WGPU scheitert, bleibt der einmalige App-Konstruktor für Glow erhalten.
 /// Nach Übergabe an die Anwendung werden Fehler immer zurückgegeben.
+/// `cpu = true` verwendet Glow für das Fenster und benötigt einen OpenGL-Kontext.
+/// Der Rückfall setzt `run_and_return` voraus. Für einen Betrieb ganz ohne
+/// Fenster oder Grafiktreiber gibt es [`crate::Modell::rendern`].
 pub fn starten(
     name: &str,
     mut optionen: NativeOptions,

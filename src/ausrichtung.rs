@@ -33,6 +33,9 @@ impl Szene<'_> {
         if n < 2. || (xx - yy).hypot(2. * xy) <= (xx + yy) * 0.05 {
             return None;
         }
+        // Die Diagonalisierung der symmetrischen 2×2-Streumatrix
+        // liefert den doppelten Winkel der Hauptachse. Bei fast gleichen
+        // Eigenwerten wäre die Richtung instabil, daher die Schranke oben.
         let winkel = (2. * xy).atan2(xx - yy) * 0.5;
         let (s, c) = winkel.sin_cos();
         let mut min = [f64::INFINITY; 3];
