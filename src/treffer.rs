@@ -73,6 +73,9 @@ impl Index {
             teile: l..r,
             kinder: None,
         });
+        // Auf der längsten Achse des umschließenden Quaders am Median der
+        // Formmittelpunkte teilen. Auch bei vielen deckungsgleichen Teilen
+        // schrumpfen so beide Bereiche. Im Blatt bleiben höchstens 18 Formen.
         if r - l > 18 {
             let j = (0..3)
                 .max_by(|&a, &b| (max[a] - min[a]).total_cmp(&(max[b] - min[b])))

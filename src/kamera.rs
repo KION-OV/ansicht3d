@@ -212,6 +212,10 @@ impl Canvas {
         self.flaeche::<true>(q, color, 0, 0)
     }
     fn flaeche<const GLAS: bool>(&mut self, q: [V; 4], color: Rgb, normal: u8, owner: u32) {
+        // Nach der Orthoprojektion ist die Tiefe einer Ebene affin in x und y.
+        // Aus zwei projizierten Kanten ergeben sich die Tiefenschritte dx und dy.
+        // Ist die Fläche fast nur als Kante sichtbar, wird die Determinante
+        // sehr klein und die Division numerisch instabil.
         let a = q[0];
         let b = q[1] - a;
         let c = q[3] - a;
@@ -224,6 +228,9 @@ impl Canvas {
         let w = self.w;
         spans(q, w, self.h, |y, x0, x1| {
             let sy = y as f32 + 0.5 - a.1;
+            // Jede Zeile beginnt am Zentrum des ersten abgedeckten Pixels.
+            // Die Tiefe wächst zur Kamera. Bei sichtbaren, deckenden Flächen
+            // werden Tiefe, Farbe und Objektkennung für dieselbe Probe ersetzt.
             let mut z = a.2 + dy * sy + dx * (x0 as f32 + 0.5 - a.0);
             for x in x0..x1 {
                 let i = y * w + x;

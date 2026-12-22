@@ -6,7 +6,20 @@ Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KION
 
 ## Einbau
 
-Die führende Fassung liegt im privaten Repository [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d). Jede Anwendung baut ihre geprüfte Version direkt aus `module/ansicht3d`. So bleiben ältere Projekte reproduzierbar. Zum Bauen genügen der jeweilige Quellbaum und die in seiner Cargo-Sperrdatei genannten, lokal verfügbaren Abhängigkeiten. Die Aktualisierung erfolgt bewusst im Entwicklungszweig des Produkts.
+Die Entwicklung findet im öffentlichen Repository [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d) statt. Für eine eigene Anwendung genügt eine feste Git-Abhängigkeit. Das [ausführbare Beispiel Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt den vollständigen Anschluss. Es prüft zwei 25 mm versetzte Oberflächen mit CPU-Rasterung und geometrischer Auswahl, ganz ohne PLAN- oder STRUCT-Checkout.
+
+### Direkt aus Git
+
+```toml
+[dependencies]
+ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/ansicht3d", rev = "4c57991fc8890b500623164158bff3f43ffac40d", version = "=0.2.1" }
+```
+
+Die vollständige Commit-ID bindet das Beispiel an eine geprüfte Revision. Die eigene Anwendung nimmt neue Versionen gezielt über ihre Cargo-Konfiguration und Sperrdatei auf. Nach `cargo fetch --locked` ist ein Offline-Build möglich. Mit `cargo doc --locked --no-deps --open` im Engine-Repository öffnest du die API-Dokumentation.
+
+### Mitgeliefertes Paket
+
+Die KIONOV-Anwendungen bauen ihre geprüfte Version direkt aus `module/ansicht3d`. So bleiben ältere Projekte reproduzierbar. Zum Bauen genügen der jeweilige Quellbaum und die in seiner Cargo-Sperrdatei genannten, lokal verfügbaren Abhängigkeiten. Die Aktualisierung erfolgt im Entwicklungszweig des Produkts.
 
 ```toml
 [dependencies]
@@ -21,6 +34,17 @@ ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version =
 | `nativ` | Desktopstart über `ansicht3d::nativ::starten` mit WGPU und CPU/Glow. Bei WGPU-Initialisierungsfehlern vor dem Programmstart steht derselbe einmalige Konstruktor für Glow bereit |
 
 Nutze pro gleichzeitig sichtbarer Zeichenfläche einen eigenen `Viewer`. Das Fachmodell und die Kamera bleiben zwischen Bildern erhalten. Mit `KIONOV_3D_DIAGNOSE=1` meldet der native Start den verwendeten Grafikadapter oder den CPU-Modus in der lokalen Fehlerausgabe.
+
+### Installierte Versionen prüfen
+
+Eine Anwendung kann auf ihrer geprüften Fassung bleiben, während eine andere bereits aktualisiert wird. Für lokal mitgelieferte Pakete prüft [versionsbindung.py](https://github.com/KION-OV/ansicht3d/blob/main/Werkzeuge/versionsbindung.py) jede Anwendung gegen den vollständigen Commit aus ihrer `module/ansicht3d.json`. Das Werkzeug braucht Python ab 3.11 und den vollständigen Git-Verlauf des öffentlichen Engine-Repositorys. Einmal den Hauptzweig aktualisieren, anschließend ist die Prüfung offline möglich.
+
+```powershell
+git fetch origin main
+python -B Werkzeuge/versionsbindung.py "C:\Projekte\KIONOV-view" "C:\Projekte\KIONOV.plan\Plan-Rust"
+```
+
+Das Werkzeug liest die gespeicherten Dateien aus Git und vergleicht Quelltext, Lizenz, Prüfliste, Cargo-Version und Merkmale. Es lässt die Arbeitsordner unverändert. Für über Git eingebundene Abhängigkeiten wie im Messplatz belegt `cargo tree --locked` die Revision aus der Sperrdatei.
 
 ### Eine Version übernehmen
 
