@@ -10,7 +10,13 @@ license = "AGPL-3.0-only"
 [features]
 fenster = ["ansicht3d/nativ", "dep:eframe"]
 
+[profile.dev.package.kionov-ansicht3d]
+opt-level = 3
+
+[profile.dev.package.schaukasten]
+opt-level = 3
+
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.2" }
+ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.3" }
 png = "=0.18.1"
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts"], optional = true }

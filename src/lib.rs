@@ -49,6 +49,7 @@ mod modell;
 pub mod nativ;
 #[cfg(feature = "plan")]
 pub mod plan;
+pub mod staebe;
 pub mod treffer;
 mod viewer;
 pub use ansicht::Ansicht;

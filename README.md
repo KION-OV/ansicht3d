@@ -1,16 +1,16 @@
 # KIONOV Ansicht 3D
 
-`kionov-ansicht3d` 0.2.2 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
+`kionov-ansicht3d` 0.2.3 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
 
 Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KIONOV.plan**, Stand `e37726a`, `Plan-Rust/src/raum.rs` und `Plan-Rust/src/raum/` zurück. Die Fassung aus **KIONOV.struct**, `module/ansicht3d`, ergänzt freie Flächen, Profile, Linien, Punkte, die Trefferprüfung und `kionov.ansicht3d/1`. Die [AGPL-3.0-Lizenz](LICENSE) und die Herkunftsangaben der Quelldateien gehören zur Übernahme. Die synthetische [Fassadenszene](tests/Pruefszene.json) stammt aus der gemeinsamen Koordination vom 21.12.2026.
 
 ## Einbau
 
-Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die neue lokale 0.2.2 und zeigt zusätzlich das gerenderte Bild.
+Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die neue lokale 0.2.3 und zeigt zusätzlich das gerenderte Bild.
 
 ### Direkt aus Git
 
-Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.2 erhalten.
+Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.3 erhalten.
 
 ```toml
 [dependencies]
@@ -18,7 +18,7 @@ ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/an
 egui = { version = "=0.31.1", default-features = false }
 ```
 
-Für **0.2.2** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
+Für **0.2.3** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
 
 Nach der Änderung in der Anwendung einmal `cargo fetch` mit Netzzugang ausführen, die erzeugte `Cargo.lock` prüfen und im Anwendungsprojekt mitführen. Danach baut `cargo build --locked --offline` aus dem lokalen Cargo-Bestand. Ein frischer Rechner benötigt vorab auch die externen Crates und bei Git-Bezug den Git-Stand im Cargo-Cache.
 
@@ -28,7 +28,7 @@ Für die versionierte Übernahme ins Anwendungsprojekt gilt folgender Eintrag. N
 
 ```toml
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.2" }
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.3" }
 ```
 
 | Merkmal | Einsatz |
@@ -56,6 +56,35 @@ Das erste Beispiel wählt das Zentrum eines Dreiecks aus. Das zweite projiziert 
 Der Prüflauf zeichnet Würfel, Zylinder und Pyramide auf einem Sockel. Er prüft für jedes Objekt die Zahl sichtbarer Pixel, klickt über egui auf zwei Deckflächen, misst 3,0000 m und prüft Schnitt, Ebenenwechsel und veraltete Treffer. Bei Erfolg schreibt er eine PNG-Datei mit 960 × 640 Pixeln. Er benötigt weder Bildschirm noch Grafiktreiber. Für das Fenster wählt `--fenster` bevorzugt WGPU. `--glow` erzwingt CPU-Rasterung mit OpenGL-Fenster.
 
 Im Fenster mit links drehen, mit rechts, mittlerer Taste oder Umschalt und Ziehen verschieben. Das Mausrad zoomt um den Zeiger. Doppelklick passt die Szene bei gleicher Richtung ein. Für die Messprobe **XY** und **Messen** wählen und die Mittelpunkte von Würfel und Zylinder anklicken. Die beiden Deckflächen liegen bei Z = 1,5 m. Ein Schnitt entlang Z bei −0,1 m zeigt auf der kleineren Seite nur noch den Sockel. **Gegenseite** kehrt die Auswahl des Halbraums um. Unter **Schnitt → Aus** erscheint wieder die ganze Geometrie.
+
+### Eine Million einzelne Rundstäbe
+
+Für viele gerade Rundstäbe gibt es ab 0.2.3 das Modul `staebe`. Das ausführbare Beispiel im zentralen Repository erzeugt 25 Geschosse mit je 40.000 Stäben von 16 mm Durchmesser. Die Szene umfasst ausschließlich die Stäbe. Alle Maße und Kennungen sind synthetisch.
+
+```sh
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example bewehrung -- --pruefen
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example bewehrung --features fenster -- --fenster
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example bewehrung --features fenster -- --gpu-test
+```
+
+Der erste Aufruf kontrolliert jede ID und vergleicht je 200 Zeigerproben mit dem CPU-Bild in Übersicht und Detail. Im Fenster mit der linken Maustaste drehen und mit dem Rad zoomen. **Detail oben** zeigt die oberste Lage im Ausschnitt. Ein Klick wählt den vordersten Stab. Für einen verdeckten Stab die Nummer von 1 bis 1.000.000 eingeben und **Einzeln zeigen** wählen. **Gesamt** hebt die Isolation, den Geschossfilter und den Schnitt auf. Die CPU kann bei der Gesamtansicht deutlich langsamer reagieren.
+
+Der GPU-Test verlangt einen Hardwareadapter. Nach dem Laden und 20 Aufwärmbildern misst er 120 Drehbilder bei vollständiger Instanzzahl. Vor jeder Zeitmarke wartet er auf die vorherige GPU-Einreichung. Das Ergebnis enthält Fenstersystem und Bildsynchronisation. Die tatsächliche Auflösung hängt von der Anzeigeskalierung ab. In einem separaten Bild kodiert der Test jede ID als RGB-Wert und vergleicht 2.000 belegte Pixel mit der geometrischen Auswahl. Der Prüflauf verlangt mindestens 30 FPS und bei dieser Stichprobe mindestens 99,5 % Übereinstimmung. Das sind Prüfkriterien für die synthetische Szene. An Dreieckskanten sind Rundungsunterschiede zwischen Geräten möglich. Optional als letztes Argument einen vorhandenen leeren Ausgabeordner angeben. Der Lauf schreibt fünf PNG-Dateien mit Übersicht, ausgewähltem Stab, Farbänderung, isoliertem Stab und ID-Bild.
+
+#### Einbau in eigene Anwendungen
+
+1. Einen `staebe::Bestand` mit festen Weltgrenzen einschließlich Radiusreserve anlegen. Je Stab zwei Achspunkte in Weltmetern, Radius in Metern, Farbe und eine eindeutige Nummer größer null angeben. Das Fachprogramm verknüpft die Nummer mit dem geprüften Quellstand. Beim Quellenwechsel Bestand, laufenden Import und Viewer gemeinsam austauschen.
+2. Benachbarte Stäbe mit ähnlichen Durchmessern in `Block::neu` zusammenstellen. Das Beispiel verwendet 625 Blöcke mit je 1.600 Stäben. Über `Bestand::setzen` nur betroffene Blöcke austauschen. Die Daten eines Blocks werden vor dem Austausch geprüft. Ein Stab darf nicht gleichzeitig zwei Blöcken gehören. `entfernen` löscht einen Block, `sichtbar` behält seine Daten für das Wiedereinblenden.
+3. Auf dem Desktop kann `Ladung::starten` einen Iterator auf einem Arbeitsthread auswerten. Ein begrenzter Kanal puffert höchstens zwei fertige Blöcke. Im UI pro Bild `weiter` mit einem Blockbudget aufrufen und bis zum Abschluss weitere Bilder anfordern. Bei einem Fehler bleiben bereits übernommene Blöcke erhalten. Für einen atomaren Modellwechsel zunächst einen getrennten Bestand füllen.
+4. Pro Zeichenfläche einen `StabViewer` halten und mit `zeigen` zeichnen. Ein Klick liefert `StabAktion::treffer`. Alternativ mit `Bestand::kamera`, `rendern` und `auswahl` ohne Fenster arbeiten. Die Ausgabe und die Zeigerprobe verwenden Rasterpixel ab links oben. `Bestand::isolieren` übersteuert den Blockfilter bis zum Aufruf mit `None`. Der Schnitt bleibt dabei aktiv.
+
+#### Aufwand und Genauigkeit
+
+Die GPU speichert pro Stab 36 Byte Instanzdaten, bei einer Million rund 34,3 MiB zuzüglich weiterer Puffer und CPU-Daten. Ein Block erhält seinen Puffer beim ersten Zeichnen. Eine Änderung lädt nur den ersetzten Block neu. Die Projektion der achsenparallelen Blockhüllen schließt ganze Bereiche außerhalb von Bild und Schnittebene aus. Sichtbare Blöcke bleiben bis zum Entfernen oder Ersetzen im Speicher, auch wenn sie später aus dem Bild wandern.
+
+Ist der größte Durchmesser eines Blocks kleiner als ein Rasterpixel, zeichnet die Engine jede Achse als ein Pixel breites Band. Die Achsenenden werden auf 1/32 Pixel und die Bandkanten auf 1/256 Pixel gerundet. Bei größeren Durchmessern teilen sich die Instanzen einen geschlossenen Zylinder mit zwölf Seiten und 44 Dreiecken. Der Klick prüft das Pixelzentrum der sichtbaren Kandidaten ohne zusätzlichen Fangradius. Bei `schematisch = true` liegt der Treffer auf der Achse. Für einen Oberflächentreffer im Detail heranzoomen. Auch dort bleibt die Oberfläche facettiert.
+
+Der Stabviewer ist eine eigene Zeichenfläche. Für einen gemeinsamen Tiefentest mit den Dreiecken des allgemeinen Viewers, gebogene Einzelstäbe oder eine automatische Übernahme aus Fachdateien ist weitere Integration erforderlich. Das bestehende Paketformat und die bisherigen Clients bleiben unverändert.
 
 ### Vom Weltpunkt zum Treffer
 

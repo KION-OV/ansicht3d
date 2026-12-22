@@ -74,15 +74,25 @@ impl Default for Blick {
 impl Blick {
     /// Passt den Szenenrahmen oder das explizite Ziel in den angegebenen Renderpuffer ein.
     pub fn kamera(self, z: &Szene, [w, h]: [usize; 2]) -> Camera {
+        self.projektion(z.rahmen, z.mitte, z.herkunft, [w, h])
+    }
+
+    pub(crate) fn projektion(
+        self,
+        rahmen: &[V],
+        mitte: Punkt,
+        herkunft: Herkunft,
+        [w, h]: [usize; 2],
+    ) -> Camera {
         let mut cam = if let Some((ziel, spanne)) = self.ziel {
-            let mut c = Camera::quelle(&[], self.yaw, self.pitch, w, h, z.herkunft);
+            let mut c = Camera::quelle(&[], self.yaw, self.pitch, w, h, herkunft);
             c.scale = w.min(h) as f32 / spanne;
-            let p = welt(ziel, z.mitte);
+            let p = welt(ziel, mitte);
             c.ox = w as f32 * 0.5 - p.dot(c.right) * c.scale;
             c.oy = h as f32 * 0.5 - p.dot(c.down) * c.scale;
             c
         } else {
-            Camera::quelle(z.rahmen, self.yaw, self.pitch, w, h, z.herkunft)
+            Camera::quelle(rahmen, self.yaw, self.pitch, w, h, herkunft)
         };
         cam.adjust(w, h, self.zoom, [self.pan.x, self.pan.y]);
         cam
