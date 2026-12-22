@@ -13,7 +13,7 @@ struct Stab {
 struct Fragment {
     @builtin(position) clip:vec4f,
     @location(0) ort:vec3f,
-    @location(1) @interpolate(flat) farbe:vec3f,
+    @location(1) farbe:vec3f,
 }
 fn proj(p:vec3f)->vec3f {
     let v=vec4f(p,1.0);
@@ -47,13 +47,19 @@ fn achse(s:Stab,@builtin(vertex_index) i:u32)->Fragment {
     let xy=round((select(pa,pb,ende)+k)*256.)/256.*schritt;
     return Fragment(vec4f(xy,p.z,1.),select(s.a,s.b,ende),farbe(s.rgb,s.id,1.));
 }
+// Feste Lichtrichtung im Modellraum. Eine Drehung der Kamera bewegt das Licht nicht.
+fn licht(u:vec3f,v:vec3f,q:vec4f,i:u32)->f32{
+    if cam.kennung.w==0u || i>=72u {return q.w;}
+    let n=u*q.x+v*q.y;
+    return 0.70+0.29*dot(n,normalize(vec3f(-0.4,-0.6,1.)));
+}
 // Alle Instanzen teilen dasselbe geschlossene Zwölfeck mit zwei Stirnflächen.
 @vertex
-fn rund(s:Stab,@location(5) v:vec4f)->Fragment {
+fn rund(s:Stab,@location(5) v:vec4f,@builtin(vertex_index) i:u32)->Fragment {
     let t=normalize(s.b-s.a);
     let u=normalize(cross(select(vec3f(0.,0.,1.),vec3f(0.,1.,0.),abs(t.z)>0.99),t));
     let p=select(s.a,s.b,v.z>0.5)+s.radius*(u*v.x+cross(t,u)*v.y);
-    return Fragment(vec4f(proj(p),1.),p,farbe(s.rgb,s.id,v.w));
+    return Fragment(vec4f(proj(p),1.),p,farbe(s.rgb,s.id,licht(u,cross(t,u),v,i)));
 }
 // Anfangs- und Endring werden mit dem nächsten Abschnitt geteilt.
 // Die oberen acht Bits enthalten die beiden Flags für freie Enden.
@@ -68,19 +74,28 @@ fn bogen(s:Stab,@location(5) v:vec4f,
     let deckel=select(1u,2u,ende);
     let innen=i>=72u && ((s.rgb>>24u)&deckel)==0u;
     let p=select(s.a,s.b,ende)+select(s.radius*(u*v.x+w*v.y),vec3f(0.),innen);
-    return Fragment(vec4f(proj(p),1.),p,farbe(s.rgb,s.id,v.w));
+    return Fragment(vec4f(proj(p),1.),p,farbe(s.rgb,s.id,licht(u,w,v,i)));
 }
 @vertex
 fn beton(@location(0) p:vec3f,@location(1) l:f32,
          @location(3) id:u32,@location(4) rgb:u32)->Fragment {
     return Fragment(vec4f(proj(p),1.),p,farbe(rgb,id,l));
 }
+fn tiefe(f:Fragment)->vec3f {
+    if cam.kennung.w==0u || cam.kennung.y!=0u {return f.farbe;}
+    return mix(f.farbe,vec3f(0.9,0.94,1.),0.22*clamp(2.*f.clip.z-0.5,0.,1.));
+}
+@fragment
+fn glas(f:Fragment)->@location(0) vec4f {
+    if any(f.ort<cam.unten.xyz)||any(f.ort>cam.grenze.xyz){discard;}
+    return vec4f(tiefe(f),0.16);
+}
 @fragment
 fn malen(f:Fragment)->@location(0) vec4f {
-    return vec4f(f.farbe,1.);
+    return vec4f(tiefe(f),1.);
 }
 @fragment
 fn schneiden(f:Fragment)->@location(0) vec4f {
     if any(f.ort<cam.unten.xyz)||any(f.ort>cam.grenze.xyz){discard;}
-    return vec4f(f.farbe,1.);
+    return vec4f(tiefe(f),1.);
 }

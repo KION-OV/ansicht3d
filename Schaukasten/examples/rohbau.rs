@@ -3,8 +3,11 @@
 use ansicht3d::{staebe::*, Blick, Punkt, Rgb};
 use std::time::Instant;
 
-const ETAGEN: u32 = 50;
-const GERADE: u32 = 41600;
+const GROSS: bool = cfg!(feature = "gross");
+const ETAGEN: u32 = if GROSS { 200 } else { 50 };
+const ZULAGEN: u32 = if GROSS { 32 } else { 8 };
+const FELD: u32 = 408 + ZULAGEN;
+const GERADE: u32 = 100 * FELD;
 const BUEGEL: u32 = 4000;
 const STAHL: u32 = GERADE + BUEGEL + 2000;
 const ETAGE: u32 = STAHL + 320;
@@ -25,7 +28,7 @@ fn bestand() -> Bestand {
 fn name(id: u32) -> &'static str {
     let i = (id - 1) % ETAGE;
     if i < GERADE {
-        match i % 416 {
+        match i % FELD {
             0..=399 => "Deckenstab",
             400..=407 => "Längseisen",
             _ => "Zulage",
@@ -191,7 +194,7 @@ fn block(nr: u32) -> Result<Block, String> {
             }
             continue;
         }
-        let mut id = base + i * 416;
+        let mut id = base + i * FELD;
         let mut eintrag = |achse, radius, farbe| {
             id += 1;
             st.push(Stab {
@@ -222,7 +225,7 @@ fn block(nr: u32) -> Result<Block, String> {
                 eintrag([[x + 0.05, s, z + h], [x + 9.95, s, z + h]], 0.012, ROT);
             }
         }
-        for j in 0..8 {
+        for j in 0..ZULAGEN {
             let t = x + 0.20 + j as f64 * 0.20;
             eintrag(
                 [[t, y + 0.07, z + 0.17], [t, y + 3.1, z + 0.17]],
@@ -242,7 +245,20 @@ fn nummern() -> impl Iterator<Item = u32> {
 }
 #[cfg(feature = "fenster")]
 fn laden() -> Ladung {
-    Ladung::starten(nummern().map(block))
+    Ladung::gepuffert(nummern().map(block), 32)
+}
+// Die Schenkel liegen vollständig in der Vereinigung von Platte und Unterzug.
+#[cfg(feature = "fenster")]
+fn einschluss(m: &mut Bestand) {
+    for g in 0..ETAGEN {
+        let n = g * 100;
+        if m.blocknummer(g * ETAGE + 1).is_none() {
+            continue;
+        }
+        for nr in n + 4..n + 58 {
+            m.eingeschlossen(nr, &[n, n + 1, n + 2]).unwrap()
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -254,11 +270,22 @@ enum Ansicht {
     Schnitt,
     Stahl,
 }
+fn oberstes(m: &Bestand) -> u32 {
+    (0..ETAGEN)
+        .rev()
+        .find(|g| m.blocknummer(g * ETAGE + 1).is_some())
+        .unwrap_or(0)
+}
 fn ansicht(m: &mut Bestand, v: &mut StabViewer, modus: Ansicht) {
+    let g = oberstes(m);
+    let z = g as f64 * HOEHE;
     m.isolieren(None).unwrap();
     m.kennfarben(false);
+    m.schneiden(None);
+    m.markieren(&Pruefbericht::default());
     for nr in nummern() {
-        let oben = nr / 100 == ETAGEN - 1;
+        m.durchsicht(nr, false);
+        let oben = nr / 100 == g;
         let art = nr % 100;
         let an = match modus {
             Ansicht::Gesamt => true,
@@ -270,14 +297,17 @@ fn ansicht(m: &mut Bestand, v: &mut StabViewer, modus: Ansicht) {
         m.sichtbar(nr, an);
     }
     v.blick = Blick::default();
+    if m.anzahl() == ETAGE as usize {
+        v.blick.ziel = Some(([50., 50., z], 115.));
+    }
     v.wahl = None;
     v.schnitt = None;
     let (ziel, spanne, yaw, pitch) = match modus {
-        Ansicht::Korb => ([1.2, 0.36, Z - 0.19], 1.45, -0.72, 0.23),
-        Ansicht::Rand => ([1.1, 0.18, Z + 0.14], 0.64, -0.58, 0.37),
+        Ansicht::Korb => ([1.2, 0.36, z - 0.19], 1.45, -0.72, 0.23),
+        Ansicht::Rand => ([1.1, 0.18, z + 0.14], 0.64, -0.58, 0.37),
         Ansicht::Schnitt => {
             v.schnitt = Some((1, 0.32, true));
-            ([1.3, 0.32, Z - 0.25], 2.1, -0.52, 0.28)
+            ([1.3, 0.32, z - 0.25], 2.1, -0.52, 0.28)
         }
         _ => return,
     };
@@ -286,6 +316,96 @@ fn ansicht(m: &mut Bestand, v: &mut StabViewer, modus: Ansicht) {
     v.blick.pitch = pitch;
 }
 
+// Prüfbereich im vorderen Deckenfeld. Die Grenzwerte sind Testparameter.
+fn prueffeld(m: &mut Bestand) -> Result<Pruefbericht, String> {
+    let basis = oberstes(m) * ETAGE;
+    let ids: Vec<_> = (basis + 1..=basis + 400)
+        .chain(basis + 409..=basis + FELD)
+        .collect();
+    let mut bericht = m.pruefen(&ids, 0., Some((basis + STAHL + 1, 0.05)))?;
+    // Bügel und Längseisen mit den Stäben der Decke auf Kollision prüfen.
+    let mut korb: Vec<_> = (basis + 1..=basis + FELD).collect();
+    korb.extend(basis + GERADE + 1..=basis + GERADE + 40);
+    bericht.kollisionen = m.pruefen(&korb, 0., None)?.kollisionen;
+    m.markieren(&bericht);
+    Ok(bericht)
+}
+// Jeder Randstab gehört zu genau einem angrenzenden Feld. Die Zuordnung
+// berücksichtigt, dass die vier Randblöcke jeweils 500 Stäbe enthalten.
+fn feld_ids(g: u32, i: u32) -> Vec<u32> {
+    let basis = g * ETAGE;
+    let reihe = i / 10;
+    let spalte = i % 10;
+    let start = basis + i * FELD;
+    let mut ids: Vec<_> = (start + 1..=start + FELD).collect();
+    let b = basis + GERADE + i * 40;
+    ids.extend(b + 1..=b + 40);
+    for (seite, am_rand, index) in [
+        (0, reihe == 0, spalte),
+        (1, spalte == 9, reihe),
+        (2, reihe == 9, spalte),
+        (3, spalte == 0, reihe),
+    ] {
+        if am_rand {
+            let u = basis + GERADE + BUEGEL + seite * 500 + index * 50;
+            ids.extend(u + 1..=u + 50)
+        }
+    }
+    ids
+}
+fn felder() -> Result<(), String> {
+    let start = Instant::now();
+    let mut m = bestand();
+    let mut geprueft = 0;
+    let mut paare = 0;
+    let mut deckung = 0;
+    for g in 0..ETAGEN {
+        let n = g * 100;
+        for nr in n..n + 58 {
+            m.setzen(block(nr)?)?
+        }
+        let mut gesehen = std::collections::HashSet::new();
+        for i in 0..100 {
+            let ids = feld_ids(g, i);
+            assert!(ids.iter().all(|&id| gesehen.insert(id)));
+            // Deckung gegen die geschlossene Außenhaut des T-Querschnitts.
+            // Das mittlere Feld der Plattenunterseite und die Oberseite
+            // des Unterzugs liegen im Inneren und entfallen auf beiden Seiten.
+            let slab = g * ETAGE + STAHL + i + 1;
+            let mut platte = m.bauteil(slab).unwrap().dreiecke.clone();
+            let mut balken = m.bauteil(slab + 100).unwrap().dreiecke.clone();
+            platte.drain(2..4);
+            balken.drain(6..8);
+            platte.extend(balken);
+            let id = ETAGEN * ETAGE + 1;
+            m.setzen(Block::bauteile(
+                n + 58,
+                vec![Bauteil {
+                    id,
+                    dreiecke: platte,
+                }],
+            )?)?;
+            let bericht = m.pruefen(&ids, 0., Some((id, 0.05)))?;
+            paare += bericht.kollisionen.len();
+            deckung += bericht.deckung.len();
+        }
+        assert_eq!(gesehen.len(), STAHL as usize);
+        geprueft += gesehen.len();
+        for nr in n..=n + 58 {
+            m.entfernen(nr);
+        }
+        if (g + 1) % 10 == 0 || g == 0 {
+            println!(
+                "Geschoss {} · {geprueft} Stäbe · {paare} Paare · {deckung} Deckungsfehler · {:?}",
+                g + 1,
+                start.elapsed()
+            );
+        }
+    }
+    assert_eq!(geprueft, (STAHL * ETAGEN) as usize);
+    assert!(paare > 0 && deckung > 0);
+    Ok(())
+}
 fn pruefen() -> Result<(), String> {
     let mut m = bestand();
     let start = Instant::now();
@@ -304,7 +424,11 @@ fn pruefen() -> Result<(), String> {
             assert_eq!(m.bauteil(id).unwrap().id, id)
         }
     }
+    if GROSS {
+        assert_eq!(ETAGEN * STAHL, 10_000_000)
+    }
     let mut v = StabViewer::default();
+    m.raumlicht(true);
     for (modus, art) in [
         (Ansicht::Gesamt, "Decke"),
         (Ansicht::Offen, "Unterzug"),
@@ -336,6 +460,24 @@ fn pruefen() -> Result<(), String> {
             assert_eq!(t.id, b.ids[i]);
         }
     }
+    let bericht = prueffeld(&mut m)?;
+    println!(
+        "Prüffeld · {} Paare · {} Deckungsfehler",
+        bericht.kollisionen.len(),
+        bericht.deckung.len()
+    );
+    assert!(!bericht.deckung.is_empty() && !bericht.kollisionen.is_empty());
+    let mut l = Ladung::wechsel(&mut m, 0..58, block);
+    while !l.weiter(&mut m, 32)? {
+        std::thread::yield_now()
+    }
+    assert_eq!(m.anzahl(), ETAGE as usize);
+    let mut l = Ladung::wechsel(&mut m, 100..158, block);
+    while !l.weiter(&mut m, 32)? {
+        std::thread::yield_now()
+    }
+    assert!(m.stab(1).is_none() && m.stab(ETAGE + 1).is_some());
+    println!("Geschosswechsel · {} Objekte", m.anzahl());
     Ok(())
 }
 #[cfg(feature = "fenster")]
@@ -344,13 +486,14 @@ mod fenster;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
         Some("--pruefen") => pruefen()?,
+        Some("--felder")=>felder()?,
         #[cfg(feature = "fenster")]
         Some("--fenster") => fenster::start(false)?,
         #[cfg(feature = "fenster")]
-        Some("--gpu-test") => fenster::start(true)?,
+        Some("--gpu-test") | Some("--glatt-test") => fenster::start(true)?,
         _ => {
             return Err(
-                "Option --pruefen oder mit Feature fenster --fenster bzw. --gpu-test wählen."
+                "Option --pruefen, --felder oder mit Feature fenster --fenster, --glatt-test bzw. --gpu-test wählen."
                     .into(),
             )
         }

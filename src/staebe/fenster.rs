@@ -7,6 +7,7 @@ struct Textur {
     wahl: Option<u32>,
     size: [usize; 2],
     bild: TextureHandle,
+    glatt: bool,
 }
 /// Ergebnis des aktuellen Frames. Ein leerer Klick hebt die Auswahl auf.
 #[derive(Default)]
@@ -32,6 +33,8 @@ pub struct StabViewer {
     pub wahl: Option<u32>,
     /// Erzwingt den Softwarepfad. Für große Übersichten WGPU verwenden.
     pub cpu: bool,
+    /// Vier zusätzliche Softwareproben. WGPU verwendet die Abtastung des Fensters.
+    pub glatt: bool,
     textur: Option<Textur>,
     #[cfg(feature = "gpu")]
     cache: geraet::Cache,
@@ -123,12 +126,17 @@ impl StabViewer {
             .sum();
         if self.textur.as_ref().is_none_or(|t| {
             !Arc::ptr_eq(&t.stand, &m.stand)
+                || t.glatt != self.glatt
                 || t.size != size
                 || t.blick != self.blick
                 || t.schnitt != self.schnitt
                 || t.wahl != self.wahl
         }) {
-            let raster = m.rendern(&c, size, self.schnitt, self.wahl)?;
+            let raster = if self.glatt {
+                m.rendern_glatt(&c, size, self.schnitt, self.wahl)?
+            } else {
+                m.rendern(&c, size, self.schnitt, self.wahl)?
+            };
             let bild = ui.ctx().load_texture(
                 "Stäbe",
                 egui::ColorImage::from_rgb(size, raster.farben.as_flattened()),
@@ -136,6 +144,7 @@ impl StabViewer {
             );
             self.textur = Some(Textur {
                 stand: m.stand.clone(),
+                glatt: self.glatt,
                 size,
                 blick: self.blick,
                 schnitt: self.schnitt,

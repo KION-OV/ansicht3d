@@ -8,6 +8,10 @@
 use crate::{abstand, grenzen, minus, norm, welt, Blick, Camera, Herkunft, Punkt, Rgb, Schnitt, V};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+mod raum;
+pub use raum::Kasten;
+mod pruefung;
+pub use pruefung::{Befund, Pruefbericht};
 mod biegung;
 pub use biegung::Biegestab;
 use biegung::{Kontur, Rahmen};
@@ -95,8 +99,12 @@ pub struct Bestand {
     max: Punkt,
     mitte: Punkt,
     rahmen: [V; 8],
-    #[cfg(feature = "gpu")]
     mass: f32,
+    kasten: Option<Kasten>,
+    glas: HashSet<u32>,
+    huellen: HashMap<u32, Vec<(u32, std::sync::Weak<Block>)>>,
+    licht: bool,
+    marken: HashMap<u32, Arc<HashMap<u32, Rgb>>>,
     bloecke: BTreeMap<u32, Arc<Block>>,
     objekt: HashMap<u32, (u32, usize)>,
     ausgeblendet: HashSet<u32>,
@@ -129,8 +137,12 @@ impl Bestand {
             max,
             mitte,
             rahmen,
-            #[cfg(feature = "gpu")]
             mass: _mass as f32,
+            kasten: None,
+            glas: HashSet::new(),
+            huellen: HashMap::new(),
+            licht: false,
+            marken: HashMap::new(),
             bloecke: BTreeMap::new(),
             objekt: HashMap::new(),
             ausgeblendet: HashSet::new(),
@@ -176,6 +188,11 @@ impl Bestand {
         for i in 0..block.len() {
             self.objekt.insert(block.id(i), (nr, i));
         }
+        self.marken.remove(&nr);
+        if !matches!(block.inhalt, Inhalt::Flaechen(_)) {
+            self.glas.remove(&nr);
+        }
+        self.huellen.remove(&nr);
         self.bloecke.insert(nr, Arc::new(block));
         self.stand = Arc::new(());
         Ok(())
@@ -188,7 +205,10 @@ impl Bestand {
         for i in 0..alt.len() {
             self.objekt.remove(&alt.id(i));
         }
+        self.huellen.remove(&nr);
         self.ausgeblendet.remove(&nr);
+        self.glas.remove(&nr);
+        self.marken.remove(&nr);
         self.stand = Arc::new(());
         true
     }
@@ -294,9 +314,11 @@ impl Bestand {
     // Bei eingeblendeten Oberflächen würde ein Pixel Mindestbreite
     // eingebettete Stäbe vor der Betondeckung erscheinen lassen.
     fn mit_flaechen(&self) -> bool {
-        self.bloecke
-            .values()
-            .any(|b| matches!(b.inhalt, Inhalt::Flaechen(_)) && !self.bereich(b).is_empty())
+        self.bloecke.values().any(|b| {
+            matches!(b.inhalt, Inhalt::Flaechen(_))
+                && !self.transparent(b)
+                && !self.bereich(b).is_empty()
+        })
     }
     // Projektion eines achsenparallelen Quaders durch die absoluten Basisvektoren.
     // Ein Pixel Rand sichert die Mindestbreite der Fernansicht ab.
@@ -309,6 +331,20 @@ impl Bestand {
     ) -> impl Iterator<Item = &'a Arc<Block>> + 'a {
         self.bloecke.values().filter(move |b| {
             if self.bereich(b).is_empty()
+                || (schnitt.is_none()
+                    && self.kasten.is_none()
+                    && self.einzeln.is_none()
+                    && self.huellen.get(&b.nummer).is_some_and(|liste| {
+                        liste.iter().all(|(nr, w)| {
+                            !self.glas.contains(nr)
+                                && !self.ausgeblendet.contains(nr)
+                                && w.strong_count() > 0
+                                && self.bloecke.get(nr).is_some_and(|aktuell| {
+                                    std::ptr::eq(w.as_ptr(), Arc::as_ptr(aktuell))
+                                })
+                        })
+                    }))
+                || self.kasten.is_some_and(|k| !k.schneidet(b.min, b.max))
                 || (abstand(b.min, schnitt) < 0. && abstand(b.max, schnitt) < 0.)
             {
                 return false;
@@ -332,7 +368,15 @@ impl Ladung {
     /// Der Iterator wird auf einem Arbeitsthread ausgewertet. Höchstens zwei
     /// fertige Blöcke warten in der Schlange. Der erste Fehler beendet den Strom.
     pub fn starten(quelle: impl Iterator<Item = Result<Block, String>> + Send + 'static) -> Self {
-        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        Self::gepuffert(quelle, 2)
+    }
+    /// Wie [`Self::starten`], mit 1 bis 64 vorproduzierten Blöcken. Die
+    /// Obergrenze begrenzt den Vorlauf auch bei einem langsamen Fenster.
+    pub fn gepuffert(
+        quelle: impl Iterator<Item = Result<Block, String>> + Send + 'static,
+        vorlauf: usize,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::sync_channel(vorlauf.clamp(1, 64));
         std::thread::spawn(move || {
             for block in quelle {
                 let fehler = block.is_err();

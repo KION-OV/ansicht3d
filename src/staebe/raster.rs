@@ -76,6 +76,11 @@ struct Raster<'a> {
     tiefen: Vec<f32>,
     achse: Option<Stab>,
     mit_flaechen: bool,
+    kasten: Option<Kasten>,
+    glas: bool,
+    licht: bool,
+    mass: f32,
+    marken: Option<&'a HashMap<u32, Rgb>>,
 }
 impl Raster<'_> {
     fn zeichnen(&mut self, stab: &Stab, fern: bool, rahmen: Option<Rahmen>) {
@@ -96,7 +101,10 @@ impl Raster<'_> {
         let farbe = if self.wahl == Some(stab.id) {
             [255, 65, 15]
         } else {
-            stab.farbe
+            self.marken
+                .and_then(|m| m.get(&stab.id))
+                .copied()
+                .unwrap_or(stab.farbe)
         };
         if fern {
             // Bei axialer Sicht bleibt ein Quadrat
@@ -161,7 +169,15 @@ impl Raster<'_> {
                     )
                 };
                 let [x, y, z] = [punkt(dreieck[0]), punkt(dreieck[1]), punkt(dreieck[2])];
-                let rgb = farbe.map(|k| (f32::from(k) * dreieck[0][3]).round() as u8);
+                let l = if self.licht && i < 24 {
+                    let n = (basis[0] * (dreieck[0][0] + dreieck[1][0] + dreieck[2][0])
+                        + basis[1] * (dreieck[0][1] + dreieck[1][1] + dreieck[2][1]))
+                        * (1. / 3.);
+                    0.70 + 0.29 * n.dot(normiert(V(-0.4, -0.6, 1.)))
+                } else {
+                    dreieck[0][3]
+                };
+                let rgb = farbe.map(|k| (f32::from(k) * l).round() as u8);
                 self.flaeche([x, y, z, z], stab.id, rgb, None);
             }
         }
@@ -204,12 +220,24 @@ impl Raster<'_> {
                 if tiefe < self.tiefen[i] {
                     continue;
                 }
-                if self.schnitt.is_some() {
+                if self.schnitt.is_some() || self.kasten.is_some() {
                     let xy = [x + self.start[0], y + self.start[1]];
                     let punkt = ort(self.cam, self.mitte, xy, tiefe, achse, self.mit_flaechen);
-                    if abstand(punkt, self.schnitt) < 0. {
+                    if abstand(punkt, self.schnitt) < 0.
+                        || self.kasten.is_some_and(|k| !k.schneidet(punkt, punkt))
+                    {
                         continue;
                     }
+                }
+                let farbe = if self.licht {
+                    let f = 0.22 * (0.5 - 0.96 * tiefe / self.mass.max(1.)).clamp(0., 1.);
+                    crate::mix(farbe, [230, 240, 255], f)
+                } else {
+                    farbe
+                };
+                if self.glas {
+                    self.bild.farben[i] = crate::mix(self.bild.farben[i], farbe, 0.16);
+                    continue;
                 }
                 self.tiefen[i] = tiefe;
                 self.bild.ids[i] = id;
@@ -261,7 +289,7 @@ fn ort(
 
 impl Bestand {
     fn raster<'a>(
-        &self,
+        &'a self,
         c: &'a Camera,
         start: [usize; 2],
         groesse: [usize; 2],
@@ -283,10 +311,23 @@ impl Bestand {
             tiefen: vec![f32::NEG_INFINITY; n],
             achse: None,
             mit_flaechen: self.mit_flaechen(),
+            kasten: self.kasten,
+            glas: false,
+            licht: self.licht,
+            mass: self.mass,
+            marken: None,
         };
         let lo = start.map(|v| v as f32);
         let hi = std::array::from_fn(|j| lo[j] + groesse[j] as f32);
+        let mut transparent = Vec::new();
         for b in self.kandidaten(c, lo, hi, schnitt) {
+            if self.transparent(b) {
+                if !self.kennfarben {
+                    transparent.push(b)
+                }
+                continue;
+            }
+            r.marken = self.marken.get(&b.nummer).map(|m| m.as_ref());
             let fern = b.fern(c);
             let bereich = self.bereich(b);
             match &b.inhalt {
@@ -307,7 +348,48 @@ impl Bestand {
                 }
             }
         }
+        r.glas = true;
+        for b in transparent {
+            if let Inhalt::Flaechen(o) = &b.inhalt {
+                for teil in &o[self.bereich(b)] {
+                    r.beton(teil)
+                }
+            }
+        }
         r
+    }
+    /// Glättet das Softwarebild mit vier um je ein Viertelpixel versetzten
+    /// Proben. Die Objektkennung bleibt die der Pixelmitte. Die Bildauflösung
+    /// ändert sich nicht. Für Diagnosefarben wird nur die Mitte ausgewertet.
+    pub fn rendern_glatt(
+        &self,
+        c: &Camera,
+        size: [usize; 2],
+        schnitt: Schnitt,
+        wahl: Option<u32>,
+    ) -> Result<StabBild, String> {
+        let mut bild = self.rendern(c, size, schnitt, wahl)?;
+        if self.kennfarben {
+            return Ok(bild);
+        }
+        let mut summe = vec![[0u16; 3]; bild.ids.len()];
+        for (x, y) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
+            let probe = Camera {
+                ox: c.ox + x,
+                oy: c.oy + y,
+                ..*c
+            };
+            let teil = self.rendern(&probe, size, schnitt, wahl)?;
+            for (s, rgb) in summe.iter_mut().zip(teil.farben) {
+                for j in 0..3 {
+                    s[j] += u16::from(rgb[j])
+                }
+            }
+        }
+        for (rgb, s) in bild.farben.iter_mut().zip(summe) {
+            *rgb = s.map(|p| ((p + 2) / 4) as u8)
+        }
+        Ok(bild)
     }
     /// Zeichnet in RGB ohne Fenster. Größe je Seite 1 bis 4096 Pixel.
     /// Kamera mit [`Self::kamera`] für dieselbe Auflösung erzeugen.

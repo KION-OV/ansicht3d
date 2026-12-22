@@ -31,6 +31,7 @@ struct Daten {
 }
 struct Stapel {
     block: Arc<Block>,
+    marken: Option<Arc<HashMap<u32, Rgb>>>,
     puffer: [OnceLock<Daten>; 2],
 }
 struct Kamera {
@@ -40,10 +41,10 @@ struct Kamera {
 struct Programme {
     layout: w::BindGroupLayout,
     mantel: w::Buffer,
-    pass: [w::RenderPipeline; 8],
+    pass: [w::RenderPipeline; 10],
 }
 impl Programme {
-    fn neu(d: &w::Device, format: w::TextureFormat) -> Self {
+    fn neu(d: &w::Device, format: w::TextureFormat, count: u32) -> Self {
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Stäbe"),
             source: w::ShaderSource::Wgsl(include_str!("staebe.wgsl").into()),
@@ -94,7 +95,8 @@ impl Programme {
             },
         ];
         let pass = std::array::from_fn(|i| {
-            let typ = i % 4;
+            let glas = i >= 8;
+            let typ = if glas { 3 } else { i % 4 };
             d.create_render_pipeline(&w::RenderPipelineDescriptor {
                 label: Some("Bewehrung und Bauteile"),
                 layout: Some(&pl),
@@ -110,10 +112,16 @@ impl Programme {
                 },
                 fragment: Some(w::FragmentState {
                     module: &shader,
-                    entry_point: Some(if i >= 4 { "schneiden" } else { "malen" }),
+                    entry_point: Some(if glas {
+                        "glas"
+                    } else if i >= 4 {
+                        "schneiden"
+                    } else {
+                        "malen"
+                    }),
                     targets: &[Some(w::ColorTargetState {
                         format,
-                        blend: None,
+                        blend: glas.then_some(w::BlendState::ALPHA_BLENDING),
                         write_mask: w::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -128,12 +136,15 @@ impl Programme {
                 },
                 depth_stencil: Some(w::DepthStencilState {
                     format: w::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
+                    depth_write_enabled: !glas,
                     depth_compare: w::CompareFunction::LessEqual,
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample: w::MultisampleState {
+                    count,
+                    ..Default::default()
+                },
                 multiview: None,
                 cache: None,
             })
@@ -174,35 +185,54 @@ impl Cache {
             wahl.unwrap_or(0),
             u32::from(m.kennfarben),
             u32::from(m.mit_flaechen()),
-            0,
+            u32::from(m.licht),
         ];
+        uniform.lo = [-f32::MAX, -f32::MAX, -f32::MAX, 0.];
+        uniform.hi = [f32::MAX; 4];
+        if let Some(k) = m.kasten {
+            uniform.lo[3] = 1.;
+            for j in 0..3 {
+                uniform.lo[j] = (k.min[j] - m.mitte[j]) as f32;
+                uniform.hi[j] = (k.max[j] - m.mitte[j]) as f32;
+            }
+        }
         if let Some((j, x, rev)) = schnitt.filter(|(j, x, _)| *j < 3 && x.is_finite()) {
-            uniform.lo = [-f32::MAX, -f32::MAX, -f32::MAX, 1.];
-            uniform.hi = [f32::MAX; 4];
+            uniform.lo[3] = 1.;
             let grenze = (x - m.mitte[j]) as f32;
             if rev {
-                uniform.lo[j] = grenze
+                uniform.lo[j] = uniform.lo[j].max(grenze)
             } else {
-                uniform.hi[j] = grenze
+                uniform.hi[j] = uniform.hi[j].min(grenze)
             }
         }
         // Identität des unveränderlichen Blocks statt Vergleich aller Stäbe.
         // Ein entfernter oder ersetzter Block gibt seinen Puffer wieder frei.
-        self.stapel
-            .retain(|nr, s| m.bloecke.get(nr).is_some_and(|b| Arc::ptr_eq(&s.block, b)));
+        self.stapel.retain(|nr, s| {
+            m.bloecke.get(nr).is_some_and(|b| {
+                Arc::ptr_eq(&s.block, b)
+                    && match (&s.marken, m.marken.get(nr)) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            })
+        });
         let mut n = 0;
-        let sichtbar = m
+        let mut sichtbar: Vec<_> = m
             .kandidaten(c, [0.; 2], size.map(|v| v as f32), schnitt)
+            .filter(|b| !m.kennfarben || !m.transparent(b))
             .map(|b| {
                 let bereich = m.bereich(b);
                 n += bereich.len();
                 let s = self.stapel.entry(b.nummer).or_insert_with(|| {
                     Arc::new(Stapel {
                         block: b.clone(),
+                        marken: m.marken.get(&b.nummer).cloned(),
                         puffer: Default::default(),
                     })
                 });
                 let typ = match &b.inhalt {
+                    Inhalt::Flaechen(_) if m.transparent(b) => 4,
                     Inhalt::Flaechen(_) => 3,
                     _ if b.fern(c) => 0,
                     Inhalt::Gerade(_) => 1,
@@ -211,6 +241,10 @@ impl Cache {
                 (s.clone(), typ, usize::from(b.grob(c)), bereich)
             })
             .collect();
+        // Erst deckende Geometrie, dann durchsichtige Flächen ohne Tiefenschreibzugriff.
+        if !m.glas.is_empty() {
+            sichtbar.sort_by_key(|s| s.1 == 4)
+        }
         maler.add(bridge::Callback::new_paint_callback(
             rect,
             Auftrag {
@@ -234,7 +268,8 @@ impl bridge::CallbackTrait for Auftrag {
         r: &mut bridge::CallbackResources,
     ) -> Vec<w::CommandBuffer> {
         if r.get::<Programme>().is_none() {
-            r.insert(Programme::neu(d, self.format));
+            let count = r.get::<crate::gpu::Proben>().map_or(1, |p| p.0);
+            r.insert(Programme::neu(d, self.format, count));
         }
         let p = r.get::<Programme>().unwrap();
         let k = self.kamera.get_or_init(|| {
@@ -256,7 +291,9 @@ impl bridge::CallbackTrait for Auftrag {
         });
         queue.write_buffer(&k.daten, 0, bytemuck::bytes_of(&self.uniform));
         for (s, _, grob, _) in &self.sichtbar {
-            s.puffer[*grob].get_or_init(|| Daten::laden(d, &s.block, self.mitte, *grob == 1));
+            s.puffer[*grob].get_or_init(|| {
+                Daten::laden(d, &s.block, self.mitte, *grob == 1, s.marken.as_deref())
+            });
         }
         Vec::new()
     }
@@ -271,7 +308,8 @@ impl bridge::CallbackTrait for Auftrag {
         let mut aktiv = None;
         for (s, typ, grob, bereich) in &self.sichtbar {
             if aktiv != Some(*typ) {
-                let i = *typ + 4 * usize::from(self.uniform.lo[3] > 0.);
+                let clip = usize::from(self.uniform.lo[3] > 0.);
+                let i = if *typ == 4 { 8 + clip } else { *typ + 4 * clip };
                 pass.set_pipeline(&p.pass[i]);
                 if matches!(*typ, 1 | 2) {
                     pass.set_vertex_buffer(1, p.mantel.slice(..))
@@ -282,7 +320,7 @@ impl bridge::CallbackTrait for Auftrag {
             pass.set_vertex_buffer(0, daten.geometrie.slice(..));
             let grenze = |i: usize| daten.grenzen.get(i).copied().unwrap_or(i as u32);
             let teile = grenze(bereich.start)..grenze(bereich.end);
-            if *typ == 3 {
+            if *typ >= 3 {
                 pass.draw(teile, 0..1);
             } else {
                 if *typ == 2 {
@@ -302,7 +340,13 @@ impl bridge::CallbackTrait for Auftrag {
 }
 
 impl Daten {
-    fn laden(d: &w::Device, b: &Block, mitte: Punkt, grob: bool) -> Self {
+    fn laden(
+        d: &w::Device,
+        b: &Block,
+        mitte: Punkt,
+        grob: bool,
+        marken: Option<&HashMap<u32, Rgb>>,
+    ) -> Self {
         let lokal = |q| {
             let V(x, y, z) = welt(q, mitte);
             [x, y, z]
@@ -336,7 +380,13 @@ impl Daten {
             b: lokal(t.achse[1]),
             radius: t.radius,
             id: t.id,
-            rgb: rgb(t.farbe, flags),
+            rgb: rgb(
+                marken
+                    .and_then(|m| m.get(&t.id))
+                    .copied()
+                    .unwrap_or(t.farbe),
+                flags,
+            ),
         };
         let mut daten = Vec::with_capacity(b.len());
         match &b.inhalt {

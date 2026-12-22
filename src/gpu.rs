@@ -19,6 +19,7 @@ pub struct Config {
     /// Lokale Adapter- und Backendbezeichnung für Diagnosen.
     pub name: String,
 }
+pub(crate) struct Proben(pub u32);
 fn id() -> egui::Id {
     egui::Id::new("KIONOV/ansicht3d/wgpu/1")
 }
@@ -341,7 +342,7 @@ impl Buffers {
     }
 }
 impl Pipelines {
-    fn new(d: &w::Device, format: w::TextureFormat) -> Self {
+    fn new(d: &w::Device, format: w::TextureFormat, count: u32) -> Self {
         let shader = d.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("KIONOV 3D · Modell"),
             source: w::ShaderSource::Wgsl(include_str!("ansicht.wgsl").into()),
@@ -401,7 +402,10 @@ impl Pipelines {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: Default::default(),
+                multisample: w::MultisampleState {
+                    count,
+                    ..Default::default()
+                },
                 multiview: None,
                 cache: None,
             })
@@ -440,7 +444,8 @@ impl bridge::CallbackTrait for Draw {
         r: &mut bridge::CallbackResources,
     ) -> Vec<w::CommandBuffer> {
         if r.get::<Pipelines>().is_none() {
-            r.insert(Pipelines::new(device, self.model.config.format));
+            let count = r.get::<Proben>().map_or(1, |p| p.0);
+            r.insert(Pipelines::new(device, self.model.config.format, count));
         }
         let p = r.get::<Pipelines>().unwrap();
         let gpu = self.model.buffers.get_or_init(|| {
