@@ -135,7 +135,14 @@ Das Feature `plan` wertet einen bereits gelesenen Ausschnitt aus. Es bringt wede
 
 ### Installierte Versionen prüfen
 
-Die 13 bisherigen Anwendungen können bei ihrem geprüften Paket bleiben. Für unterschiedliche Stände vergleicht [versionsbindung.py](https://github.com/KION-OV/ansicht3d/blob/main/Werkzeuge/versionsbindung.py) im öffentlichen Hauptzweig jede installierte Kopie mit dem vollständigen Commit aus ihrer `module/ansicht3d.json`. Dafür muss der Verlauf von `origin/main` die betreffenden Commits enthalten. Der Vergleich läuft anschließend offline. Bei direktem Git-Bezug zeigt `cargo tree --locked --offline` die Revision aus der Sperrdatei.
+Eine Anwendung kann auf ihrer geprüften Fassung bleiben, während eine andere bereits aktualisiert wird. Für lokal mitgelieferte Pakete prüft [versionsbindung.py](https://github.com/KION-OV/ansicht3d/blob/main/Werkzeuge/versionsbindung.py) jede Anwendung gegen den vollständigen Commit aus ihrer `module/ansicht3d.json`. Das Werkzeug braucht Python ab 3.11 und den vollständigen Git-Verlauf des öffentlichen Engine-Repositorys. Einmal den Hauptzweig aktualisieren, anschließend ist die Prüfung offline möglich.
+
+```powershell
+git fetch origin main
+python -B Werkzeuge/versionsbindung.py "C:\Projekte\KIONOV-view" "C:\Projekte\KIONOV.plan\Plan-Rust"
+```
+
+Das Werkzeug liest die gespeicherten Dateien aus Git und vergleicht Quelltext, Lizenz, Prüfliste, Cargo-Version und Merkmale. Es lässt die Arbeitsordner unverändert. Für über Git eingebundene Abhängigkeiten wie im Messplatz belegt `cargo tree --locked` die Revision aus der Sperrdatei.
 
 ### Eine Version übernehmen
 
