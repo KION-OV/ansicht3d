@@ -8,5 +8,5 @@ license = "AGPL-3.0-only"
 [workspace]
 
 [dependencies]
-ansicht = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/ansicht3d", rev = "4c57991fc8890b500623164158bff3f43ffac40d", version = "=0.2.1", default-features = false }
+ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/ansicht3d", rev = "4c57991fc8890b500623164158bff3f43ffac40d", version = "=0.2.1", default-features = false }
 egui = { version = "=0.31.1", default-features = false }

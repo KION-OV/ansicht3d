@@ -25,6 +25,8 @@ Ein Messblech liegt vor einem Träger. Beide sind zehn Millimeter dick. Die Kame
 
 Die Vorderflächen liegen 25 mm auseinander. Bei diesen großen Weltkoordinaten ist eine frühe Umwandlung in `f32` zu ungenau. Deshalb zieht die Engine den Modellursprung vor der Projektion ab. Für die Koordinate des geometrischen Treffers gilt hier eine Toleranz von einem Mikrometer.
 
+Anschließend ruft der Messplatz die [egui-Einbindung](src/einbau.rs) aus der Anleitung auf. Mit einem synthetischen Fensterbereich von 720 × 600 Punkten prüft er, ob die Ansicht tatsächlich eine Modelltextur erzeugt. Wechselt die erwartete Revision von 1 auf 2, muss der Aufruf mit der alten Szene fehlschlagen. Eine Fachanwendung lädt dann die Geometrie aus der neuen, geprüften Revision.
+
 ## Eigene Anwendung
 
 1. Übernimm die Abhängigkeiten aus `Cargo.toml`. Für ein vorhandenes Cargo-Projekt gelten dessen eigene Workspace-Einstellungen.

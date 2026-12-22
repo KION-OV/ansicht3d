@@ -1,7 +1,9 @@
 //! Eine unabhängige Messanwendung mit zwei übereinanderliegenden Flächen.
 //! Die Szene und alle Bezüge sind synthetisch. Die Engine kommt per Git.
 //! SPDX-License-Identifier: AGPL-3.0-only
-use ansicht::{
+mod einbau;
+
+use ansicht3d::{
     bau, treffer, welt, Bezug, Bild, Blick, Darstellung, Kennung, Objekt, Paket, Quelle, Stand,
 };
 use std::collections::BTreeSet;
@@ -97,5 +99,41 @@ fn main() -> Result<(), String> {
         assert!((y - tiefe).abs() < 1e-6);
         println!("{ziel} bei y = {y:.6} m. Auswahl und Tiefenpuffer stimmen überein.");
     }
+    // Zusätzlich die normale egui-Einbindung aus der Anleitung ausführen.
+    // Nur der Messplatz kennt den erwarteten Stand schon beim Aufbau.
+    // Im Fachprogramm kommt er unabhängig aus dem geöffneten Projekt.
+    let mut erwartet = szene.staende.clone();
+    let mut ansicht = einbau::laden(szene, &erwartet)?;
+    let zeichnen = |ansicht: &mut _, erwartet: &_| {
+        let eingabe = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(720., 600.),
+            )),
+            ..Default::default()
+        };
+        let mut ergebnis = None;
+        let ausgabe = kontext.run(eingabe, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ergebnis = Some(einbau::zeichnen(ui, ansicht, erwartet));
+            });
+        });
+        (
+            ergebnis.expect("Die Ansicht wurde nicht aufgerufen"),
+            ausgabe,
+        )
+    };
+    let (wahl, ausgabe) = zeichnen(&mut ansicht, &erwartet);
+    assert!(wahl?.is_none()); // Ohne Mausklick gibt es keinen Rücksprung.
+    assert!(ausgabe
+        .textures_delta
+        .set
+        .iter()
+        .any(|(id, bild)| { *id != egui::TextureId::default() && bild.image.width() > 400 }));
+
+    // Nach einer Revision darf das alte Modell keine Auswahl mehr liefern.
+    erwartet.get_mut("Pruefstand").unwrap().revision = "2".into();
+    assert!(zeichnen(&mut ansicht, &erwartet).0.is_err());
+    println!("egui hat das Modell gezeichnet und die veraltete Revision zurückgewiesen.");
     Ok(())
 }

@@ -12,10 +12,13 @@ Die Entwicklung findet im öffentlichen Repository [KION-OV/ansicht3d](https://g
 
 ```toml
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/ansicht3d", rev = "4c57991fc8890b500623164158bff3f43ffac40d", version = "=0.2.1" }
+ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/ansicht3d", rev = "4c57991fc8890b500623164158bff3f43ffac40d", version = "=0.2.1", default-features = false }
+egui = { version = "=0.31.1", default-features = false }
 ```
 
-Die vollständige Commit-ID bindet das Beispiel an eine geprüfte Revision. Die eigene Anwendung nimmt neue Versionen gezielt über ihre Cargo-Konfiguration und Sperrdatei auf. Nach `cargo fetch --locked` ist ein Offline-Build möglich. Mit `cargo doc --locked --no-deps --open` im Engine-Repository öffnest du die API-Dokumentation.
+Der Paketname lautet `kionov-ansicht3d`. In diesem Projekt heißt der Rust-Import durch die linke Seite der Zuweisung `ansicht3d`. Die vollständige Commit-ID bindet das Beispiel an eine geprüfte Revision. Wer egui bereits in seiner Anwendung verwendet, übernimmt die bestehende Konfiguration in der passenden Version. Der Messplatz braucht für seine fensterlose Prüfung keine Standardschriften.
+
+Für ein neues Projekt erstellt `cargo fetch` die erste Sperrdatei. Bei vorhandener, passender `Cargo.lock` lädt `cargo fetch --locked` die Quellen für einen Offline-Build. Mit `cargo doc --locked --no-deps --open` im Engine-Repository öffnest du die API-Dokumentation.
 
 ### Mitgeliefertes Paket
 
@@ -77,26 +80,29 @@ Das Vergleichsmodell umfasst unter anderem Wände mit Öffnungen, Platten, Däch
 Erzeuge eine `Ansicht` beim Modellwechsel und bewahre sie im jeweiligen Fenster auf. Der Aufruf `zeigen` zeichnet die vorhandenen Ebenen, die Kamerawerkzeuge und das Modell. Die Rechte prüft das Fachprogramm vor der Anzeige.
 
 ```rust
-use kionov_ansicht3d::{Ansicht, Kennung, Paket, Stand};
+use ansicht3d::{Ansicht, Kennung, Paket, Stand};
 use std::collections::BTreeMap;
 
-fn laden(paket: Paket, erwartet: &BTreeMap<String, Stand>) -> Result<Ansicht, String> {
+pub fn laden(paket: Paket, erwartet: &BTreeMap<String, Stand>) -> Result<Ansicht, String> {
     Ansicht::neu(paket, erwartet)
 }
 
-fn zeichnen(
+pub fn zeichnen(
     ui: &mut egui::Ui,
     ansicht: &mut Ansicht,
     erwartet: &BTreeMap<String, Stand>,
 ) -> Result<Option<Kennung>, String> {
-    let a = ansicht.zeigen(ui, erwartet, egui::vec2(ui.available_width(), 420.))?;
-    if let Some(t) = a.treffer {
-        let objekt = ansicht.aufloesen(&t, erwartet)?;
+    let groesse = egui::vec2(ui.available_width(), 420.);
+    let aktion = ansicht.zeigen(ui, erwartet, groesse)?;
+    if let Some(treffer) = aktion.treffer {
+        let objekt = ansicht.aufloesen(&treffer, erwartet)?;
         return Ok(Some(objekt.clone()));
     }
     Ok(None)
 }
 ```
+
+Genau diesen [Code für die Einbindung](https://github.com/KION-OV/ansicht3d/blob/main/Messplatz/src/einbau.rs) verwendet der Messplatz. Er prüft, dass egui das Modell als Textur erhält und dass die alte Ansicht nach einer Änderung der Revision keine Auswahl mehr zulässt.
 
 Beim ersten Öffnen einer schmalen Szene richtet der Viewer die Kamera so aus, dass ein einzelner Träger oder eine Wand nicht nur als Kante erscheint. Die Funktion `Blick::startwinkel` erhält bereits gesetzte Blickwinkel. `Blick::breitseite` richtet die Kamera bei Bedarf senkrecht zur horizontalen Hauptachse aus. Beide berücksichtigen die Y-Konvention der Szene.
 
