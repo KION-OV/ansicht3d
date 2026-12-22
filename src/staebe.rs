@@ -1,4 +1,4 @@
-//! Instanzierte gerade Rundstäbe für große Modelle. Alle Längen sind Meter.
+//! Gerade und gebogene Rundstäbe mit Bauteilflächen für große Modelle. Alle Längen sind Meter.
 //!
 //! Jeder Host ordnet einer vom Fachmodell vergebenen Stabnummer seinen eigenen
 //! Quellbezug zu. Pro geprüftem Modellstand einen neuen [`Bestand`] anlegen.
@@ -8,6 +8,9 @@
 use crate::{abstand, grenzen, minus, norm, welt, Blick, Camera, Herkunft, Punkt, Rgb, Schnitt, V};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+mod biegung;
+pub use biegung::Biegestab;
+use biegung::{Kontur, Rahmen};
 mod fenster;
 #[cfg(feature = "gpu")]
 mod geraet;
@@ -32,7 +35,7 @@ pub struct Stab {
 #[derive(Debug)]
 pub struct Block {
     nummer: u32,
-    daten: Vec<Stab>,
+    inhalt: Inhalt,
     radius: f32,
     min: Punkt,
     max: Punkt,
@@ -74,7 +77,7 @@ impl Block {
         let radius = daten.iter().map(|s| s.radius).fold(0., f32::max);
         Ok(Self {
             nummer,
-            daten,
+            inhalt: Inhalt::Gerade(daten),
             min,
             max,
             radius,
@@ -82,7 +85,11 @@ impl Block {
     }
 }
 
-/// Ein Modell mit konstantem Bezugsrahmen und direktem Zugriff über Stabnummern.
+mod block;
+pub use block::Bauteil;
+use block::Inhalt;
+
+/// Ein Modell mit konstantem Bezugsrahmen und direktem Zugriff über Objektnummern.
 pub struct Bestand {
     min: Punkt,
     max: Punkt,
@@ -94,6 +101,7 @@ pub struct Bestand {
     objekt: HashMap<u32, (u32, usize)>,
     ausgeblendet: HashSet<u32>,
     einzeln: Option<u32>,
+    kennfarben: bool,
     stand: Arc<()>,
 }
 impl Bestand {
@@ -127,6 +135,7 @@ impl Bestand {
             objekt: HashMap::new(),
             ausgeblendet: HashSet::new(),
             einzeln: None,
+            kennfarben: false,
             stand: Arc::new(()),
         })
     }
@@ -137,24 +146,35 @@ impl Bestand {
             return Err("Stabblock außerhalb des Modellrahmens.".into());
         }
         let nr = block.nummer;
-        for s in &block.daten {
-            if self.objekt.get(&s.id).is_some_and(|(b, _)| *b != nr) {
+        for i in 0..block.len() {
+            let id = block.id(i);
+            if self.objekt.get(&id).is_some_and(|(b, _)| *b != nr) {
                 return Err(format!(
-                    "Stab {} gehört bereits zu einem anderen Block.",
-                    s.id
+                    "Objekt {id} gehört bereits zu einem anderen Block."
                 ));
             }
-            if (welt(s.achse[0], self.mitte) - welt(s.achse[1], self.mitte)).len() == 0. {
-                return Err("Der Modellrahmen ist für diese Stablänge zu groß.".into());
-            }
+        }
+        let kurz =
+            |s: &Stab| (welt(s.achse[0], self.mitte) - welt(s.achse[1], self.mitte)).len() == 0.;
+        let ungenau = match &block.inhalt {
+            Inhalt::Gerade(st) => st.iter().any(kurz),
+            Inhalt::Gebogen(st, _) => st.iter().any(|k| {
+                let mut fehler = false;
+                k.teile(false, |s, _| fehler |= kurz(&s));
+                fehler
+            }),
+            Inhalt::Flaechen(_) => false,
+        };
+        if ungenau {
+            return Err("Der Modellrahmen ist für diese Stablänge zu groß.".into());
         }
         if let Some(alt) = self.bloecke.get(&nr) {
-            for s in &alt.daten {
-                self.objekt.remove(&s.id);
+            for i in 0..alt.len() {
+                self.objekt.remove(&alt.id(i));
             }
         }
-        for (i, s) in block.daten.iter().enumerate() {
-            self.objekt.insert(s.id, (nr, i));
+        for i in 0..block.len() {
+            self.objekt.insert(block.id(i), (nr, i));
         }
         self.bloecke.insert(nr, Arc::new(block));
         self.stand = Arc::new(());
@@ -165,8 +185,8 @@ impl Bestand {
         let Some(alt) = self.bloecke.remove(&nr) else {
             return false;
         };
-        for s in &alt.daten {
-            self.objekt.remove(&s.id);
+        for i in 0..alt.len() {
+            self.objekt.remove(&alt.id(i));
         }
         self.ausgeblendet.remove(&nr);
         self.stand = Arc::new(());
@@ -187,17 +207,46 @@ impl Bestand {
         }
         wechsel
     }
-    /// Findet auch verdeckte und ausgeblendete Stäbe ohne geometrische Suche.
+    /// Findet auch verdeckte und ausgeblendete gerade Stäbe ohne geometrische Suche.
     pub fn stab(&self, id: u32) -> Option<&Stab> {
         let (b, i) = self.objekt.get(&id)?;
-        Some(&self.bloecke.get(b)?.daten[*i])
+        let Inhalt::Gerade(st) = &self.bloecke.get(b)?.inhalt else {
+            return None;
+        };
+        Some(&st[*i])
+    }
+    /// Sucht die vollständige Biegeform einschließlich aller Schenkel.
+    pub fn biegestab(&self, id: u32) -> Option<&Biegestab> {
+        let (b, i) = self.objekt.get(&id)?;
+        let Inhalt::Gebogen(st, _) = &self.bloecke.get(b)?.inhalt else {
+            return None;
+        };
+        Some(&st[*i].stab)
+    }
+    /// Findet die gemeinsam ausgewählten Dreiecke eines Bauteils.
+    pub fn bauteil(&self, id: u32) -> Option<&Bauteil> {
+        let (b, i) = self.objekt.get(&id)?;
+        let Inhalt::Flaechen(st) = &self.bloecke.get(b)?.inhalt else {
+            return None;
+        };
+        Some(&st[*i])
+    }
+    fn zentrum(&self, id: u32) -> Option<Punkt> {
+        if let Some(s) = self.stab(id) {
+            return Some(crate::mitte(s.achse[0], s.achse[1]));
+        }
+        if let Some(s) = self.biegestab(id) {
+            return Some(grenzen(s.punkte.iter().copied()).0);
+        }
+        self.bauteil(id)
+            .map(|s| grenzen(s.dreiecke.iter().flat_map(|t| t.0)).0)
     }
     /// Beschränkt Ausgabe und Auswahl auf eine Nummer, auch aus einem ausgeblendeten
     /// Block. None stellt die Blockfilter wieder her. Eine unbekannte Nummer wird
     /// abgelehnt. Verschwindet der isolierte Stab später, bleibt das Bild leer.
     pub fn isolieren(&mut self, id: Option<u32>) -> Result<(), String> {
         if id.is_some_and(|id| !self.objekt.contains_key(&id)) {
-            return Err("Unbekannte Stabnummer.".into());
+            return Err("Unbekannte Objektnummer.".into());
         }
         if self.einzeln != id {
             self.einzeln = id;
@@ -217,12 +266,22 @@ impl Bestand {
         if self.ausgeblendet.contains(&b.nummer) {
             0..0
         } else {
-            0..b.daten.len()
+            0..b.len()
         }
     }
-    /// Anzahl aller geladenen Stäbe einschließlich ausgeblendeter Blöcke.
+    /// Anzahl der logischen Objekte, einschließlich Bauteilen und ausgeblendeten Blöcken.
     pub fn anzahl(&self) -> usize {
         self.objekt.len()
+    }
+    /// Diagnosebild mit den unteren 24 Bits der ID als RGB in Little-Endian-Reihenfolge.
+    /// Ersetzt Beleuchtung und Hervorhebung. Für den Bildvergleich nur eindeutige
+    /// Farben ohne die Hintergrundfarbe [243, 247, 250] einsetzen. Die reguläre
+    /// Zeigerprobe und der ID-Puffer behalten immer alle 32 Bits.
+    pub fn kennfarben(&mut self, an: bool) {
+        if self.kennfarben != an {
+            self.kennfarben = an;
+            self.stand = Arc::new(());
+        }
     }
     /// Stellt die Kamerabasis für die tatsächliche Rastergröße in Pixeln bereit.
     pub fn kamera(&self, blick: Blick, size: [usize; 2]) -> Camera {
@@ -231,6 +290,13 @@ impl Bestand {
     /// Mittelpunkt des festen Bezugsrahmens in Weltmetern.
     pub fn ursprung(&self) -> Punkt {
         self.mitte
+    }
+    // Bei eingeblendeten Oberflächen würde ein Pixel Mindestbreite
+    // eingebettete Stäbe vor der Betondeckung erscheinen lassen.
+    fn mit_flaechen(&self) -> bool {
+        self.bloecke
+            .values()
+            .any(|b| matches!(b.inhalt, Inhalt::Flaechen(_)) && !self.bereich(b).is_empty())
     }
     // Projektion eines achsenparallelen Quaders durch die absoluten Basisvektoren.
     // Ein Pixel Rand sichert die Mindestbreite der Fernansicht ab.

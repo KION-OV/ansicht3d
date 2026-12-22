@@ -17,7 +17,7 @@ pub struct StabAktion {
     pub treffer: Option<StabTreffer>,
     /// True bei Verwendung des instanzierten WGPU-Passes.
     pub gpu: bool,
-    /// Zahl der Stäbe in den zum Zeichnen zugelassenen Blöcken vor dem Tiefentest.
+    /// Zahl der logischen Objekte in den zum Zeichnen zugelassenen Blöcken vor dem Tiefentest.
     pub instanzen: usize,
 }
 /// Zustand einer einzelnen Zeichenfläche. Für jedes Gerät und Fenster neu erzeugen.
@@ -37,15 +37,17 @@ pub struct StabViewer {
     cache: geraet::Cache,
 }
 impl StabViewer {
-    /// Fokussiert die Stabmitte. Der Ausschnitt in Metern bezieht sich auf
+    /// Fokussiert die Mitte der Objekthülle. Der Ausschnitt in Metern bezieht sich auf
     /// die kürzere Fensterseite. Filter und Schnitt bleiben erhalten.
     pub fn fokus(&mut self, m: &Bestand, id: u32, spanne: f32) -> bool {
-        let Some(s) = m.stab(id) else { return false };
+        let Some(ziel) = m.zentrum(id) else {
+            return false;
+        };
         if !spanne.is_finite() || spanne <= 0. {
             return false;
         }
         self.blick.einpassen();
-        self.blick.ziel = Some((crate::mitte(s.achse[0], s.achse[1]), spanne));
+        self.blick.ziel = Some((ziel, spanne));
         self.wahl = Some(id);
         true
     }
@@ -78,7 +80,7 @@ impl StabViewer {
             geklickt: a.clicked(),
             ..Default::default()
         };
-        if self.wahl.is_some_and(|id| m.stab(id).is_none()) {
+        if self.wahl.is_some_and(|id| !m.objekt.contains_key(&id)) {
             self.wahl = None;
         }
         if aktion.geklickt {

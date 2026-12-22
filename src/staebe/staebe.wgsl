@@ -19,8 +19,9 @@ fn proj(p:vec3f)->vec3f {
     let v=vec4f(p,1.0);
     return vec3f(dot(cam.rechts,v),dot(cam.oben,v),dot(cam.tiefe,v));
 }
-fn farbe(s:Stab,l:f32)->vec3f {
-    let c=select(unpack4x8unorm(s.rgb).xyz,vec3f(1.,65./255.,15./255.),s.id==cam.kennung.x)*l;
+fn farbe(rgb:u32,id:u32,l:f32)->vec3f {
+    var c=select(unpack4x8unorm(rgb).xyz,vec3f(1.,65./255.,15./255.),id==cam.kennung.x)*l;
+    if cam.kennung.y!=0u {c=unpack4x8unorm(id).xyz;}
     if cam.pixel.w>0.5 {
         return select(c/12.92,pow((c+0.055)/1.055,vec3f(2.4)),c>vec3f(0.04045));
     }
@@ -38,12 +39,13 @@ fn achse(s:Stab,@builtin(vertex_index) i:u32)->Fragment {
     let len=length(d);
     let dir=select(d/max(len,1e-6),vec2f(1.,0.),len<1e-6);
     let ende=(i&2u)!=0u;
-    let quer=select(-0.5,0.5,(i&1u)!=0u);
+    let breite=select(1.,2.*s.radius*cam.pixel.z,cam.kennung.z!=0u);
+    let quer=select(-0.5,0.5,(i&1u)!=0u)*breite;
     let p=select(a,b,ende);
-    let k=dir*(max(0.,1.-len)*select(-0.5,0.5,ende))+vec2f(-dir.y,dir.x)*quer;
+    let k=dir*(max(0.,breite-len)*select(-0.5,0.5,ende))+vec2f(-dir.y,dir.x)*quer;
     // Gleiches Subpixelraster wie bei der Zeigerprobe auf der CPU.
     let xy=round((select(pa,pb,ende)+k)*256.)/256.*schritt;
-    return Fragment(vec4f(xy,p.z,1.),select(s.a,s.b,ende),farbe(s,1.));
+    return Fragment(vec4f(xy,p.z,1.),select(s.a,s.b,ende),farbe(s.rgb,s.id,1.));
 }
 // Alle Instanzen teilen dasselbe geschlossene Zwölfeck mit zwei Stirnflächen.
 @vertex
@@ -51,7 +53,27 @@ fn rund(s:Stab,@location(5) v:vec4f)->Fragment {
     let t=normalize(s.b-s.a);
     let u=normalize(cross(select(vec3f(0.,0.,1.),vec3f(0.,1.,0.),abs(t.z)>0.99),t));
     let p=select(s.a,s.b,v.z>0.5)+s.radius*(u*v.x+cross(t,u)*v.y);
-    return Fragment(vec4f(proj(p),1.),p,farbe(s,v.w));
+    return Fragment(vec4f(proj(p),1.),p,farbe(s.rgb,s.id,v.w));
+}
+// Anfangs- und Endring werden mit dem nächsten Abschnitt geteilt.
+// Die oberen acht Bits enthalten die beiden Flags für freie Enden.
+@vertex
+fn bogen(s:Stab,@location(5) v:vec4f,
+         @location(6) ua:vec3f,@location(7) va:vec3f,
+         @location(8) ub:vec3f,@location(9) vb:vec3f,
+         @builtin(vertex_index) i:u32)->Fragment {
+    let ende=v.z>0.5;
+    let u=select(ua,ub,ende);
+    let w=select(va,vb,ende);
+    let deckel=select(1u,2u,ende);
+    let innen=i>=72u && ((s.rgb>>24u)&deckel)==0u;
+    let p=select(s.a,s.b,ende)+select(s.radius*(u*v.x+w*v.y),vec3f(0.),innen);
+    return Fragment(vec4f(proj(p),1.),p,farbe(s.rgb,s.id,v.w));
+}
+@vertex
+fn beton(@location(0) p:vec3f,@location(1) l:f32,
+         @location(3) id:u32,@location(4) rgb:u32)->Fragment {
+    return Fragment(vec4f(proj(p),1.),p,farbe(rgb,id,l));
 }
 @fragment
 fn malen(f:Fragment)->@location(0) vec4f {

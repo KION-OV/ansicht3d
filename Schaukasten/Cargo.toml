@@ -17,6 +17,6 @@ opt-level = 3
 opt-level = 3
 
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.3" }
+ansicht3d = { package = "kionov-ansicht3d", path = "..", version = "=0.2.4" }
 png = "=0.18.1"
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts"], optional = true }

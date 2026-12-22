@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 /// Ergebnis der vordersten abgedeckten Probe, ohne zusätzlichen Fangradius.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StabTreffer {
-    /// Dauerhafte Stabnummer.
+    /// Dauerhafte Objektnummer.
     pub id: u32,
     /// Weltpunkt auf der facettierten Oberfläche, im Fernbild auf der Achse.
     pub punkt: Punkt,
@@ -20,7 +20,7 @@ pub struct StabBild {
     pub groesse: [usize; 2],
     /// RGB8 in Zeilenfolge von links oben.
     pub farben: Vec<Rgb>,
-    /// Stabnummer je Pixel. Hintergrund ist null.
+    /// Objektnummer je Pixel. Hintergrund ist null.
     pub ids: Vec<u32>,
 }
 
@@ -74,9 +74,11 @@ struct Raster<'a> {
     start: [usize; 2],
     bild: StabBild,
     tiefen: Vec<f32>,
+    achse: Option<Stab>,
+    mit_flaechen: bool,
 }
 impl Raster<'_> {
-    fn zeichnen(&mut self, stab: &Stab, fern: bool) {
+    fn zeichnen(&mut self, stab: &Stab, fern: bool, rahmen: Option<Rahmen>) {
         let [a, b] = stab.achse.map(|p| welt(p, self.mitte));
         let c = self.cam;
         let [w, h] = self.bild.groesse;
@@ -97,7 +99,7 @@ impl Raster<'_> {
             stab.farbe
         };
         if fern {
-            // Ein Pixel breites Band. Bei axialer Sicht bleibt ein Quadrat
+            // Bei axialer Sicht bleibt ein Quadrat
             // um die Projektion der Mittellinie erhalten.
             // Die Achse und den seitlichen Versatz getrennt quantisieren.
             // Damit liegen alle vier Ecken auch nach dem Runden in einer Ebene.
@@ -115,8 +117,13 @@ impl Raster<'_> {
             } else {
                 d.normalized()
             };
-            let v = V(-dir.y * 0.5, dir.x * 0.5, 0.);
-            let e = V(dir.x, dir.y, 0.) * ((1. - d.length()).max(0.) * 0.5);
+            let breite = if self.mit_flaechen {
+                2. * c.scale * stab.radius
+            } else {
+                1.
+            };
+            let v = V(-dir.y * 0.5, dir.x * 0.5, 0.) * breite;
+            let e = V(dir.x, dir.y, 0.) * ((breite - d.length()).max(0.) * 0.5);
             let (p, q) = (p - e, q + e);
             // Dieselbe Unterteilung wie im Shader. So kippt die Abdeckung
             // an fast pixelmittigen Kanten seltener durch f32-Rundungen.
@@ -127,27 +134,59 @@ impl Raster<'_> {
                     z,
                 )
             });
-            self.flaeche(band, stab, farbe, true);
+            self.flaeche(band, stab.id, farbe, Some(stab));
         } else {
-            let t = normiert(b - a);
-            let u = if t.2.abs() > 0.99 {
-                normiert(kreuz(V(0., 1., 0.), t))
+            let (basis, anfang, ende) = if let Some(r) = rahmen {
+                (r.basis.map(|[x, y, z]| V(x, y, z)), r.anfang, r.ende)
             } else {
-                normiert(kreuz(V(0., 0., 1.), t))
+                let t = normiert(b - a);
+                let u = if t.2.abs() > 0.99 {
+                    normiert(kreuz(V(0., 1., 0.), t))
+                } else {
+                    normiert(kreuz(V(0., 0., 1.), t))
+                };
+                let v = kreuz(t, u);
+                ([u, v, u, v], true, true)
             };
-            let v = kreuz(t, u);
-            for dreieck in mantel().chunks_exact(3) {
+            for (i, dreieck) in mantel().chunks_exact(3).enumerate() {
+                // Je zehn Dreiecke pro Stirnseite nur an freien Enden.
+                if (24..34).contains(&i) && !anfang || i >= 34 && !ende {
+                    continue;
+                }
                 let punkt = |p: [f32; 4]| {
-                    proj((if p[2] == 0. { a } else { b }) + (u * p[0] + v * p[1]) * stab.radius)
+                    let j = if p[2] == 0. { 0 } else { 2 };
+                    proj(
+                        (if j == 0 { a } else { b })
+                            + (basis[j] * p[0] + basis[j + 1] * p[1]) * stab.radius,
+                    )
                 };
                 let [x, y, z] = [punkt(dreieck[0]), punkt(dreieck[1]), punkt(dreieck[2])];
                 let rgb = farbe.map(|k| (f32::from(k) * dreieck[0][3]).round() as u8);
-                self.flaeche([x, y, z, z], stab, rgb, false);
+                self.flaeche([x, y, z, z], stab.id, rgb, None);
             }
         }
     }
 
-    fn flaeche(&mut self, q: [V; 4], s: &Stab, farbe: Rgb, fern: bool) {
+    fn beton(&mut self, o: &Bauteil) {
+        let offset = V(self.start[0] as f32, self.start[1] as f32, 0.);
+        for &(punkte, farbe) in &o.dreiecke {
+            let [a, b, c] = punkte.map(|p| self.cam.project(welt(p, self.mitte)) - offset);
+            let f = if self.wahl == Some(o.id) {
+                [255, 65, 15]
+            } else {
+                farbe
+            };
+            let l = block::helligkeit(punkte);
+            self.flaeche(
+                [a, b, c, c],
+                o.id,
+                f.map(|v| (v as f32 * l).round() as u8),
+                None,
+            );
+        }
+    }
+
+    fn flaeche(&mut self, q: [V; 4], id: u32, farbe: Rgb, achse: Option<&Stab>) {
         let a = q[0];
         let b = q[1] - a;
         let d = q[3] - a;
@@ -167,21 +206,31 @@ impl Raster<'_> {
                 }
                 if self.schnitt.is_some() {
                     let xy = [x + self.start[0], y + self.start[1]];
-                    let punkt = ort(self.cam, self.mitte, xy, tiefe, fern, s);
+                    let punkt = ort(self.cam, self.mitte, xy, tiefe, achse, self.mit_flaechen);
                     if abstand(punkt, self.schnitt) < 0. {
                         continue;
                     }
                 }
                 self.tiefen[i] = tiefe;
-                self.bild.ids[i] = s.id;
+                self.bild.ids[i] = id;
+                if w == 1 && h == 1 {
+                    self.achse = achse.copied();
+                }
                 self.bild.farben[i] = farbe;
             }
         });
     }
 }
-fn ort(c: &Camera, mitte: Punkt, [x, y]: [usize; 2], tiefe: f32, fern: bool, s: &Stab) -> Punkt {
+fn ort(
+    c: &Camera,
+    mitte: Punkt,
+    [x, y]: [usize; 2],
+    tiefe: f32,
+    achse: Option<&Stab>,
+    mit_flaechen: bool,
+) -> Punkt {
     let pixel = pos2(x as f32 + 0.5, y as f32 + 0.5);
-    if fern {
+    if let Some(s) = achse {
         let [a, b] = s.achse.map(|p| c.screen(welt(p, mitte)));
         let achse = |p: egui::Pos2| {
             pos2(
@@ -191,10 +240,15 @@ fn ort(c: &Camera, mitte: Punkt, [x, y]: [usize; 2], tiefe: f32, fern: bool, s: 
         };
         let (a, b) = (achse(a), achse(b));
         let d = b - a;
-        let t = if d.length() < 1e-6 {
-            pixel.x - a.x + 0.5
+        let breite = if mit_flaechen {
+            2. * c.scale * s.radius
         } else {
-            0.5 + (pixel - a - d * 0.5).dot(d.normalized()) / d.length().max(1.)
+            1.
+        };
+        let t = if d.length() < 1e-6 {
+            (pixel.x - a.x) / breite + 0.5
+        } else {
+            0.5 + (pixel - a - d * 0.5).dot(d.normalized()) / d.length().max(breite)
         };
         return crate::plus(
             s.achse[0],
@@ -227,13 +281,30 @@ impl Bestand {
                 ids: vec![0; n],
             },
             tiefen: vec![f32::NEG_INFINITY; n],
+            achse: None,
+            mit_flaechen: self.mit_flaechen(),
         };
         let lo = start.map(|v| v as f32);
         let hi = std::array::from_fn(|j| lo[j] + groesse[j] as f32);
         for b in self.kandidaten(c, lo, hi, schnitt) {
             let fern = b.fern(c);
-            for s in &b.daten[self.bereich(b)] {
-                r.zeichnen(s, fern);
+            let bereich = self.bereich(b);
+            match &b.inhalt {
+                Inhalt::Gerade(st) => {
+                    for s in &st[bereich] {
+                        r.zeichnen(s, fern, None)
+                    }
+                }
+                Inhalt::Gebogen(st, _) => {
+                    for k in &st[bereich] {
+                        k.teile(b.grob(c), |s, basis| r.zeichnen(&s, fern, basis));
+                    }
+                }
+                Inhalt::Flaechen(o) => {
+                    for teil in &o[bereich] {
+                        r.beton(teil)
+                    }
+                }
             }
         }
         r
@@ -250,7 +321,16 @@ impl Bestand {
         if !size.iter().all(|n| (1..=4096).contains(n)) || !c.scale.is_finite() || c.scale <= 0. {
             return Err("Bildgröße oder Kameramaßstab ungültig.".into());
         }
-        Ok(self.raster(c, [0, 0], size, schnitt, wahl).bild)
+        let mut b = self.raster(c, [0, 0], size, schnitt, wahl).bild;
+        if self.kennfarben {
+            for (&id, farbe) in b.ids.iter().zip(&mut b.farben) {
+                if id != 0 {
+                    let [r, g, b, _] = id.to_le_bytes();
+                    *farbe = [r, g, b];
+                }
+            }
+        }
+        Ok(b)
     }
     /// Rastert genau ein Pixel der sichtbaren Blöcke mit derselben Tiefenregel.
     /// Ein benachbarter Stab erhält keinen Vorrang über das sichtbare Pixel.
@@ -266,13 +346,20 @@ impl Bestand {
         }
         let r = self.raster(c, xy, [1, 1], schnitt, None);
         let id = r.bild.ids[0];
-        let &(b, i) = self.objekt.get(&id)?;
-        let block = &self.bloecke[&b];
-        let schematisch = block.fern(c);
+        if id == 0 {
+            return None;
+        }
         Some(StabTreffer {
             id,
-            schematisch,
-            punkt: ort(c, self.mitte, xy, r.tiefen[0], schematisch, &block.daten[i]),
+            schematisch: r.achse.is_some(),
+            punkt: ort(
+                c,
+                self.mitte,
+                xy,
+                r.tiefen[0],
+                r.achse.as_ref(),
+                r.mit_flaechen,
+            ),
         })
     }
 }

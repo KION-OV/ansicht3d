@@ -1,16 +1,16 @@
 # KIONOV Ansicht 3D
 
-`kionov-ansicht3d` 0.2.3 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
+`kionov-ansicht3d` 0.2.4 ist eine eigenständige Rust-Bibliothek für orthografische 3D-Ansichten. Du kannst direkt ein RGB-Bild berechnen oder einen interaktiven Viewer in egui einbetten. Beide Wege funktionieren ohne PLAN- oder STRUCT-Checkout. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
 
 Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KIONOV.plan**, Stand `e37726a`, `Plan-Rust/src/raum.rs` und `Plan-Rust/src/raum/` zurück. Die Fassung aus **KIONOV.struct**, `module/ansicht3d`, ergänzt freie Flächen, Profile, Linien, Punkte, die Trefferprüfung und `kionov.ansicht3d/1`. Die [AGPL-3.0-Lizenz](LICENSE) und die Herkunftsangaben der Quelldateien gehören zur Übernahme. Die synthetische [Fassadenszene](tests/Pruefszene.json) stammt aus der gemeinsamen Koordination vom 21.12.2026.
 
 ## Einbau
 
-Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die neue lokale 0.2.3 und zeigt zusätzlich das gerenderte Bild.
+Das eigenständige Beispiel [Messplatz](https://github.com/KION-OV/ansicht3d/tree/main/Messplatz) zeigt die feste Git-Bindung an 0.2.1. Der Schaukasten verwendet die neue lokale 0.2.4 und zeigt zusätzlich das gerenderte Bild.
 
 ### Direkt aus Git
 
-Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.3 erhalten.
+Für eine bestehende Anwendung ist dies der vollständige Eintrag für den bisherigen öffentlichen Stand 0.2.1 auf [GitHub](https://github.com/KION-OV/ansicht3d). Die bisherigen Schnittstellen und das Austauschformat bleiben in 0.2.4 erhalten.
 
 ```toml
 [dependencies]
@@ -18,7 +18,7 @@ ansicht3d = { package = "kionov-ansicht3d", git = "https://github.com/KION-OV/an
 egui = { version = "=0.31.1", default-features = false }
 ```
 
-Für **0.2.3** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
+Für **0.2.4** in einem sauberen Checkout des gewünschten Commits `python -B Werkzeuge/uebernehmen.py --cargo` ausführen. Die Ausgabe ist die direkt einsetzbare Abhängigkeit mit vollständiger Commit-ID und exakter Version. Sie setzt voraus, dass dieser Commit im öffentlichen Repository verfügbar ist. Das Werkzeug prüft lokal den Paketinhalt und ändert keinen Client. Bei diesem Alias lautet der Import `use ansicht3d::Blick;`. Ohne Alias heißt die Crate `kionov_ansicht3d`.
 
 Nach der Änderung in der Anwendung einmal `cargo fetch` mit Netzzugang ausführen, die erzeugte `Cargo.lock` prüfen und im Anwendungsprojekt mitführen. Danach baut `cargo build --locked --offline` aus dem lokalen Cargo-Bestand. Ein frischer Rechner benötigt vorab auch die externen Crates und bei Git-Bezug den Git-Stand im Cargo-Cache.
 
@@ -28,7 +28,7 @@ Für die versionierte Übernahme ins Anwendungsprojekt gilt folgender Eintrag. N
 
 ```toml
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.3" }
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.4" }
 ```
 
 | Merkmal | Einsatz |
@@ -80,11 +80,44 @@ Der GPU-Test verlangt einen Hardwareadapter. Nach dem Laden und 20 Aufwärmbilde
 
 #### Aufwand und Genauigkeit
 
-Die GPU speichert pro Stab 36 Byte Instanzdaten, bei einer Million rund 34,3 MiB zuzüglich weiterer Puffer und CPU-Daten. Ein Block erhält seinen Puffer beim ersten Zeichnen. Eine Änderung lädt nur den ersetzten Block neu. Die Projektion der achsenparallelen Blockhüllen schließt ganze Bereiche außerhalb von Bild und Schnittebene aus. Sichtbare Blöcke bleiben bis zum Entfernen oder Ersetzen im Speicher, auch wenn sie später aus dem Bild wandern.
+Die GPU speichert pro geradem Stab 36 Byte Instanzdaten, bei einer Million rund 34,3 MiB zuzüglich weiterer Puffer und CPU-Daten. Ein Block erhält seinen Puffer beim ersten Zeichnen. Eine Änderung lädt nur den ersetzten Block neu. Die Projektion der achsenparallelen Blockhüllen schließt ganze Bereiche außerhalb von Bild und Schnittebene aus. Sichtbare Blöcke bleiben bis zum Entfernen oder Ersetzen im Speicher, auch wenn sie später aus dem Bild wandern.
 
-Ist der größte Durchmesser eines Blocks kleiner als ein Rasterpixel, zeichnet die Engine jede Achse als ein Pixel breites Band. Die Achsenenden werden auf 1/32 Pixel und die Bandkanten auf 1/256 Pixel gerundet. Bei größeren Durchmessern teilen sich die Instanzen einen geschlossenen Zylinder mit zwölf Seiten und 44 Dreiecken. Der Klick prüft das Pixelzentrum der sichtbaren Kandidaten ohne zusätzlichen Fangradius. Bei `schematisch = true` liegt der Treffer auf der Achse. Für einen Oberflächentreffer im Detail heranzoomen. Auch dort bleibt die Oberfläche facettiert.
+Ist der größte Durchmesser eines Blocks kleiner als ein Rasterpixel, zeichnet die Engine in reinen Stabmodellen jede Achse als ein Pixel breites Band. Die Achsenenden werden auf 1/32 Pixel und die Bandkanten auf 1/256 Pixel gerundet. Bei größeren Durchmessern teilen sich die Instanzen einen geschlossenen Zylinder mit zwölf Seiten und 44 Dreiecken. Der Klick prüft das Pixelzentrum der sichtbaren Kandidaten ohne zusätzlichen Fangradius. Bei `schematisch = true` liegt der Treffer auf der Achse. Für einen Oberflächentreffer im Detail heranzoomen. Auch dort bleibt die Oberfläche facettiert.
 
-Der Stabviewer ist eine eigene Zeichenfläche. Für einen gemeinsamen Tiefentest mit den Dreiecken des allgemeinen Viewers, gebogene Einzelstäbe oder eine automatische Übernahme aus Fachdateien ist weitere Integration erforderlich. Das bestehende Paketformat und die bisherigen Clients bleiben unverändert.
+### Rohbau mit 2,38 Millionen Stäben
+
+Ab 0.2.4 zeichnet `StabViewer` gerade und gebogene Stäbe zusammen mit den Dreiecken der Bauteile. Das Beispiel [Rohbau](https://github.com/KION-OV/ansicht3d/tree/main/Schaukasten/examples/rohbau.rs) ist eine synthetische Lastprobe über 50 Geschosse mit je 100 Feldern. Die Zählung bezieht sich auf einzeln anwählbare Objekte. Auch ein geschlossener Bügel mit vier Bögen zählt nur einmal.
+
+| Objektart | Anzahl | Farbe |
+|---|---:|---|
+| Deckenstäbe in zwei Lagen und zwei Richtungen | 2.000.000 | Blau und Kupfer |
+| Längseisen der Unterzüge | 40.000 | Rot |
+| Zulagen | 40.000 | Violett |
+| Geschlossene Bügel | 200.000 | Gold |
+| U-förmige Randeinfassungen an vier Seiten | 100.000 | Grün |
+| Deckenfelder, Unterzüge und Stützen | je 5.000 | Grautöne |
+| Wände | 1.000 | Grau |
+
+```sh
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau -- --pruefen
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features fenster -- --fenster
+cargo run --locked --offline --manifest-path Schaukasten/Cargo.toml --example rohbau --features fenster -- --gpu-test
+```
+
+**Gesamt** zeigt den geschlossenen Rohbau. **Vorne freilegen** blendet die vordere Reihe der Deckenfelder und Unterzüge in allen Geschossen aus. **Unterzug** und **Rand** zeigen die Bewehrung des obersten Geschosses im Detail. **Schnitt** öffnet die Ansicht bei Y = 0,32 m. Mit dem Zahlenfeld die Ebene verschieben und mit **Gegenseite** den Halbraum wechseln. **Nur Stahl** zeigt die komplette Bewehrung. Auf ein Objekt klicken oder seine Nummer eingeben und **Einzeln** wählen. **Gesamt** setzt die Filter zurück. Beim Laden sind die Ansichtswechsel gesperrt.
+
+Der CPU-Test löst sämtliche 2.396.000 IDs auf und vergleicht in sechs Ansichten je 32 Zeigerproben mit dem Raster. Der Hardwaretest misst die Rotation in **Gesamt** und **Nur Stahl** mit jeweils 20 Aufwärmbildern und 120 Zeitintervallen. Er kontrolliert die eingereichte Objektzahl in jedem Messbild. Für die Gesamtansicht gilt das Ziel von mindestens 30 FPS. Die Bildrate hängt unter anderem von GPU, Fenstergröße und Bildsynchronisation ab. Optional als letztes Argument einen vorhandenen leeren Ordner für sechs Farbbilder und drei Diagnosebilder angeben.
+
+In den Diagnosebildern von Gesamtansicht, Unterzug und Schnitt gibt die GPU die unteren 24 Bits der ID als RGB aus. Der Test vergleicht alle auf mindestens einem Renderweg belegten Pixel mit dem CPU-Bild und prüft je 200 Klicks. Die Grenzwerte sind 99,5 % gleiche Pixelkennungen und mindestens 198 übereinstimmende Klicks je Ansicht. Der Hintergrund kann durch Dithering um einen Farbwert abweichen. Alle IDs der Lastprobe haben einen Blauwert unter 64. In der geschlossenen Ansicht darf kein Stahl durch den Beton scheinen.
+
+#### Biegeformen und Bauteile einbinden
+
+- `Block::gebogen` erhält je `Biegestab` eine ID, die Schenkelschnittpunkte, den Stahlradius, einen gemeinsamen Biegeradius der Mittellinie und die Farbe. Alle Längen sind Meter. Für einen geschlossenen ebenen Bügel den Startpunkt wiederholen. Offene Formen dürfen räumlich verlaufen. Bei direkter Umkehr, kollinearen Punkten oder zu kurzen Schenkeln lehnt die Engine den Block ab.
+- Die Engine kürzt bei einer Richtungsänderung um den Winkel α beide Schenkel um R × tan(α/2). Sie fügt einen tangentialen Kreisbogen mit höchstens 15° je Abschnitt ein. Benachbarte Abschnitte teilen sich den Querschnitt. Nur freie Enden erhalten Stirnflächen. In der Fernansicht darf der ursprüngliche Polygonzug den Bogen ersetzen, wenn die Abweichung R × (1/cos(α/2) − 1) unter einem halben Pixel bleibt. Die GPU hält dafür je Abschnitt 36 Byte vor, für den detaillierten Mantel weitere 48 Byte je Abschnitt. Beide Stufen können gleichzeitig im Speicher bleiben.
+- `Block::bauteile` übernimmt je `Bauteil` eine eindeutige ID und die Dreiecke aus `Objekt::dreiecke`. Die Flächen sind beidseitig sichtbar und deckend. Solange Bauteile eingeblendet sind, gilt für dünne Stäbe der projizierte Durchmesser ohne Mindestbreite. So verdeckt Beton auch im Fernbild die darunterliegenden Stäbe. Sehr dünne Stäbe können zwischen Pixelzentren liegen. Zum Auswählen heranzoomen oder die ID verwenden.
+- Alle Objektarten teilen sich Nummernraum, Kamera, Tiefenpuffer, Schnitt und Auswahl. Mit `Bestand::stab`, `biegestab` und `bauteil` die ID auflösen. Bei gleicher Tiefe gewinnt das zuletzt gezeichnete Dreieck. Deckungsgleiche Kontaktflächen möglichst identisch triangulieren, um Rundungsunterschiede zu vermeiden.
+
+Der Schnitt verwirft den ausgeblendeten Halbraum und lässt die Schnittflächen offen. So bleibt die innere Bewehrung sichtbar. Das Beispiel prüft Darstellung und Bedienung. Es enthält keine statische Bemessung, Kollisionsprüfung, Biegeliste oder automatische Einlesefunktion für Fachdateien. Paketformat und bestehende Clients bleiben unverändert.
 
 ### Vom Weltpunkt zum Treffer
 
